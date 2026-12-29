@@ -498,7 +498,8 @@ cached, peak -1 dBFS) and runs
 targets are set: `voice_dbfs` is the mix while the voice is speaking (pauses don't count), about -15 (-14 to -17);
 `bed_dbfs` is the mix where the effects sound clear of speech (silence between sparse effects doesn't count), about
 -23 (-21 to -27: it reads lower when the loudest effects land under speech, where they duck); `peak_dbfs` at or
-under -1. `null` means there is no voice or no effects. Far outside those ranges: look at `level_db` and `sound.py`.
+under -1; `effects_under_voice_db` 10 or more (`sound.md`). `null` means there is no voice or no effects. Far outside those
+ranges: look at `level_db` and `sound.py`.
 
 ## Test the camera first
 

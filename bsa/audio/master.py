@@ -33,22 +33,31 @@ def stamp_path(sdir: Path) -> Path:
     return Path(sdir) / "audio" / STAMP_NAME
 
 
-def make_stamp(values: dict) -> dict:
-    """What `CLI mix` records next to the mix: the resolved master values and the master's code version."""
-    return {"master_version": MASTER_VERSION, "master": json.loads(json.dumps(values))}
+def _default_sound() -> dict:
+    from bsa import settings  # here: bsa.settings imports bsa.master
+
+    return settings.sound_stamp({})
 
 
-def write_stamp(sdir: Path, values: dict) -> Path:
+def make_stamp(values: dict, sound: dict | None = None) -> dict:
+    """What `CLI mix` records next to the mix: the resolved master values, the master's code version and the sound
+    balance settings (bsa.settings.sound_stamp; None = the defaults)."""
+    return {"master_version": MASTER_VERSION, "master": json.loads(json.dumps(values)),
+            "sound": _default_sound() if sound is None else sound}  # fmt: skip
+
+
+def write_stamp(sdir: Path, values: dict, sound: dict | None = None) -> Path:
     path = stamp_path(sdir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(make_stamp(values), indent=2), encoding="utf-8")
+    path.write_text(json.dumps(make_stamp(values, sound), indent=2), encoding="utf-8")
     return path
 
 
-def stale_reason(sdir: Path, values: dict) -> str | None:
-    """Why audio/mix.wav was not mastered as the current master settings and code would (None when it was, or when
-    there is no mix). A missing or unreadable stamp counts as stale when the master is on; with the master off only a
-    stamp that says the mix was mastered does."""
+def stale_reason(sdir: Path, values: dict, sound: dict | None = None) -> str | None:
+    """Why audio/mix.wav was not made as the current master and sound settings and code would (None when it was, or
+    when there is no mix). A missing or unreadable stamp counts as stale when the master is on; with the master off only
+    a stamp that says the mix was mastered does, or sound settings other than the defaults. A stamp with no sound
+    settings was made with the defaults."""
     sdir = Path(sdir)
     if not (sdir / "audio" / "mix.wav").is_file():
         return None
@@ -58,17 +67,20 @@ def stale_reason(sdir: Path, values: dict) -> str | None:
             raise TypeError("not a stamp")
     except (OSError, ValueError, TypeError):
         stamp = None
+    sound = _default_sound() if sound is None else sound
+    made_with = _default_sound() if stamp is None else stamp.get("sound", _default_sound())
+    sound_changed = None if made_with == sound else f"the sound settings changed since audio/{STAMP_NAME}"
     if not values["enabled"]:
         if stamp is not None and stamp["master"].get("enabled"):
             return "the master was on when audio/mix.wav was made and is off now"
-        return None
+        return sound_changed
     if stamp is None:
         return f"there is no readable audio/{STAMP_NAME} (the mix was made before the loudness master was stamped)"
     if stamp.get("master_version") != MASTER_VERSION:
         return f"the master changed since audio/{STAMP_NAME} (version {stamp.get('master_version')}, now {MASTER_VERSION})"
     if stamp["master"] != json.loads(json.dumps(values)):
         return f"the master settings changed since audio/{STAMP_NAME}"
-    return None
+    return sound_changed
 
 
 def targets(values: dict) -> dict:

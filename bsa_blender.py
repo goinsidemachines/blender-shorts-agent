@@ -1702,15 +1702,15 @@ def _cmd_edit(args, sdir: Path, short, run, edit) -> dict:
 
 
 def _remix_if_stale(sdir: Path, short, s: dict) -> list[str]:
-    """Before a final edit uses audio/mix.wav: re-make the mix (CLI mix, the same code) when it was not mastered as the
-    current master settings and code would (bsa.audio.master.stale_reason), so the final never keeps an old loudness.
-    Returns the note to tell the user ("remixed: ..."). Only the final: a preview's loudness is not checked, and
+    """Before a final edit uses audio/mix.wav: re-make the mix (CLI mix, the same code) when it was not made as the
+    current master and sound settings and code would (bsa.audio.master.stale_reason), so the final never keeps an old
+    loudness or balance. Returns the note to tell the user ("remixed: ..."). Only the final: a preview's loudness is not checked, and
     BLENDER preview already runs the mix itself."""
     from bsa import presets
     from bsa.audio import master as audio_master
 
     values, _ = presets.master_resolved(s, short)
-    why = audio_master.stale_reason(sdir, values)
+    why = audio_master.stale_reason(sdir, values, settings.sound_stamp(s))
     if why is None:
         return []
     import bsa_cli

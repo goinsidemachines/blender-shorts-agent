@@ -28,8 +28,9 @@ DEFAULTS = {
     "closing_asked": False,  # the closing-card question was answered (asked once, existing users too)
     "sound_policy": "any",  # "natural-only": no synthetic sfx kinds and no synthesis, recordings only
     # The mix (bsa.audio.mix): `room_db` is the room tone floor in LUFS-ish (null = none; it plays only when a `room`
-    # recording is cached), `reverb` puts the effects through one shared room.
-    "sound": {"room_db": -50.0, "reverb": True},
+    # recording is cached), `reverb` puts the effects through one shared room. `effects_db` is the effects bus level
+    # (dBFS), `duck_db` how far it drops under speech, `room_clip` the cached room recording to use (null = the first).
+    "sound": {"room_db": -50.0, "reverb": True, "effects_db": -23.0, "duck_db": -10.0, "room_clip": None},
     "freesound": {"api_key": None},  # optional: lets `assets search sounds` include Freesound's CC0 sounds
     "rules": [],  # the user's hard rules for every video, in their own words (bsa.rules; CLI settings rule add)
     "rules_asked": False,  # the hard-rules question was answered (asked once, existing users too)
@@ -114,6 +115,72 @@ def room_db(s: dict) -> float | None:
         return None
     ok = isinstance(v, (int, float)) and not isinstance(v, bool) and ROOM_DB_RANGE[0] <= v <= ROOM_DB_RANGE[1]
     return float(v) if ok else DEFAULTS["sound"]["room_db"]
+
+
+# sound.effects_db and sound.duck_db: the effects bus level and its drop under speech (bsa.audio.mix).
+SOUND_RANGES = {"effects_db": (-50.0, -15.0), "duck_db": (-30.0, 0.0)}
+
+
+def _sound_value(key: str, value):
+    """`value` of sound.effects_db, sound.duck_db or sound.room_clip as used; ValueError saying what is allowed."""
+    if key == "room_clip":
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("sound.room_clip must be a cached room recording's path, file name or source id, or null, "
+                             f"got {value!r}")  # fmt: skip
+        return None if value.strip().lower() in ("", "null", "none") else value.strip()
+    lo, hi = SOUND_RANGES[key]
+    level = None
+    if not isinstance(value, bool):
+        try:
+            level = float(value)
+        except (TypeError, ValueError):
+            pass
+    if level is None or not lo <= level <= hi:
+        raise ValueError(f"sound.{key} must be a number from {lo:g} to {hi:g} (dB), got {value!r}")
+    return level
+
+
+def _sound(s: dict) -> dict:
+    return s.get("sound") if isinstance(s.get("sound"), dict) else {}
+
+
+def _sound_setting(s: dict, key: str):
+    """The setting as used: the default for a missing or unusable value (sound_problems says which)."""
+    try:
+        return _sound_value(key, _sound(s).get(key, DEFAULTS["sound"][key]))
+    except ValueError:
+        return DEFAULTS["sound"][key]
+
+
+def effects_db(s: dict) -> float:
+    return _sound_setting(s, "effects_db")
+
+
+def duck_db(s: dict) -> float:
+    return _sound_setting(s, "duck_db")
+
+
+def room_clip(s: dict) -> str | None:
+    return _sound_setting(s, "room_clip")
+
+
+def sound_problems(s: dict) -> list[str]:
+    """One line for each unusable effects_db, duck_db or room_clip in the settings (the default is used instead)."""
+    out = []
+    for key in ("effects_db", "duck_db", "room_clip"):
+        if key in _sound(s):
+            try:
+                _sound_value(key, _sound(s)[key])
+            except ValueError as exc:
+                out.append(str(exc))
+    return out
+
+
+def sound_stamp(s: dict) -> dict:
+    """The sound balance values a mix is made with: CLI mix records them, so a changed one re-makes a stale mix."""
+    return {"effects_db": effects_db(s), "duck_db": duck_db(s), "room_clip": room_clip(s)}
 
 
 def reverb_on(s: dict) -> bool:
@@ -285,7 +352,7 @@ def check_value(path: str, value):
         return str(value).strip()
     if path == "sound":
         if not isinstance(value, dict) or set(value) - set(DEFAULTS["sound"]):
-            raise ValueError(f"sound must be an object with {' and '.join(DEFAULTS['sound'])}, got {value!r}")
+            raise ValueError(f"sound must be an object with {', '.join(DEFAULTS['sound'])}, got {value!r}")
         return {k: check_value(f"sound.{k}", v) for k, v in value.items()}
     if path == "sound.room_db":
         if value is None:
@@ -299,6 +366,8 @@ def check_value(path: str, value):
         if level is None or not ROOM_DB_RANGE[0] <= level <= ROOM_DB_RANGE[1]:
             raise ValueError(room_db_error(value))
         return level
+    if path in ("sound.effects_db", "sound.duck_db", "sound.room_clip"):
+        return _sound_value(path.split(".")[1], value)
     if path == "style_preset":  # a preset name (shipped or the user's), or null for the built-in explainer
         if value is None or (isinstance(value, str) and value.strip().lower() in ("", "null", "none")):
             return None

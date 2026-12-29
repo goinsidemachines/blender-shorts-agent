@@ -8,17 +8,17 @@ The chain, in order:
    bsa.audio.dsp), measured on the event's own dur_s, becomes `level_db`. So a sharp knock and a steady rumble with the same `level_db` seem equally loud.
 2. The effects bus (events and `extra_bed`, which is added as given) goes through a 75 Hz high-pass and one short
    synthetic room reverb (`reverb`, wet about -16 dB), so the effects share a space. The voice and the room tone do not.
-3. The bus is set to BED_DBFS RMS where it sounds (silence between sparse effects does not count, so a few blips are not
-   boosted over the voice) and ducked by DUCK_DB under speech: the gain starts to fall 60 ms before a line starts
+3. The bus is set to BED_DBFS RMS (`sound.effects_db`) where it sounds (silence between sparse effects does not count, so a few blips are not
+   boosted over the voice) and ducked by DUCK_DB (`sound.duck_db`) under speech: the gain starts to fall 60 ms before a line starts
    (attack 70 ms, release 0.4 s).
 4. Voice normalised to VOICE_DBFS RMS while speaking (pauses do not count).
-5. Room tone (a cached `room` recording, `room_db` LUFS) is looped under the whole mix, the closing card included:
+5. Room tone (a cached `room` recording, `room_clip` or the first, at `room_db` LUFS) is looped under the whole mix, the closing card included:
    seamless 1 s crossfades, a seeded start, a 0.5 s fade in and a 1 s fade out over the very end. It is the floor, so
    it is never ducked. No cached room clip, or `room_db` None: no floor.
 6. A lookahead peak limiter (5 ms lookahead, 100 ms release) with a PEAK_DBFS sample-peak ceiling.
 
 `mix` reports the levels as heard in the result, measured the same way: the voice while speaking, the bed where it
-sounds clear of speech.
+sounds clear of speech, and how far the effects sit under the voice during speech.
 
 Convention for sfx `level_db`: LUFS-ish. Before the bus is normalised, each event is scaled so its loudest momentary
 loudness is `level_db` LUFS (close to dBFS RMS for steady sounds). So level_db sets the balance between events (and
@@ -81,19 +81,19 @@ def _active(bed_mono: np.ndarray) -> np.ndarray:
     return env > top * _db(_BED_ACTIVE_DB) if top > 0 else np.zeros(len(bed_mono), dtype=bool)
 
 
-def _bed_gain(bed: np.ndarray, active: np.ndarray) -> float:
-    """Gain putting the bed at BED_DBFS RMS where it sounds, as heard, i.e. after the limiter (a few fixed-point
+def _bed_gain(bed: np.ndarray, active: np.ndarray, target_dbfs: float = BED_DBFS) -> float:
+    """Gain putting the bed at `target_dbfs` RMS where it sounds, as heard, i.e. after the limiter (a few fixed-point
     steps; the limiter leaves most beds alone, so one step is usually enough)."""
     mono = bed.mean(axis=1)[active]
     if not mono.any():
         return 1.0
-    g = _db(BED_DBFS) / np.sqrt(np.mean(mono**2))
+    g = _db(target_dbfs) / np.sqrt(np.mean(mono**2))
     for _ in range(3):
         limited = dsp.limit(bed * g, PEAK_DBFS)
         heard = np.sqrt(np.mean(limited.mean(axis=1)[active] ** 2))
-        if abs(heard / _db(BED_DBFS) - 1) < 0.005:
+        if abs(heard / _db(target_dbfs) - 1) < 0.005:
             break
-        g *= _db(BED_DBFS) / heard
+        g *= _db(target_dbfs) / heard
     return float(g)
 
 
@@ -202,11 +202,12 @@ def _joins(short: Short, uses: list[dict], starts: list[int]) -> dict[int, int]:
     return joined
 
 
-def _room(library, policy: str, room_db: float, n: int, fades: bool = True) -> np.ndarray | None:
+def _room(library, policy: str, room_db: float, n: int, fades: bool = True,
+          name: str | None = None) -> np.ndarray | None:  # fmt: skip
     """The room tone floor, stereo (n, 2), or None when there is no room clip to use. Each channel loops the clip from
     its own seeded start, so the floor has a little width. It runs the whole mix (the closing card included): faded in
     over ROOM_FADE_S and out over the last ROOM_FADE_OUT_S."""
-    clip = recorded.room_clip(library, policy)
+    clip = recorded.room_clip(library, policy, name)
     if clip is None:
         return None
     x = library.samples(clip)
@@ -230,10 +231,13 @@ def _room(library, policy: str, room_db: float, n: int, fades: bool = True) -> n
 
 def mix(tl: Timeline, short: Short, takes_dir: Path | None, extra_bed: np.ndarray | None = None, library=None,
         policy: str = "any", closing: tuple[int, Path | None, int | None] | None = None,
-        room_db: float | None = ROOM_DB, reverb: bool = True, loop: bool = False):  # fmt: skip
+        room_db: float | None = ROOM_DB, reverb: bool = True, loop: bool = False, effects_db: float = BED_DBFS,
+        duck_db: float = DUCK_DB, room_clip: str | None = None):  # fmt: skip
     """(stereo float64 mix in [-1, 1] of shape (n_samples, 2), levels). n_samples = round(n_frames / fps * SR).
     levels: voice_dbfs (the mix while speaking, None without a voice), bed_dbfs (the mix where the bed sounds clear of
-    speech, else where it sounds; None without a bed) and peak_dbfs. `library` (bsa.audio.recorded.Library): sfx
+    speech, else where it sounds; None without a bed), effects_under_voice_db (the voice less the ducked effects bus,
+    both during speech, the effects where they sound; None without both) and peak_dbfs. `effects_db` is the bus level,
+    `duck_db` its drop under speech and `room_clip` names the room recording (bsa.audio.recorded.room_clip). `library` (bsa.audio.recorded.Library): sfx
     events play cached recordings of their kind, else synthesis; `policy` "natural-only" leaves out synthetic kinds
     and synthesis (recorded.resolve says what each event used). `room_db` (None = off) loops a cached `room` recording
     under the story at that loudness; `reverb` puts the effects bus (`extra_bed` included) through one shared room.
@@ -263,23 +267,33 @@ def mix(tl: Timeline, short: Short, takes_dir: Path | None, extra_bed: np.ndarra
     if speech.any():
         vo *= _db(VOICE_DBFS) / np.sqrt(np.mean(vo[speech] ** 2))
     active = _active(bed.mean(axis=1))
-    bed *= _bed_gain(bed, active)
-    duck = dsp.duck_gain(speech, DUCK_DB, DUCK_LOOKAHEAD_S, DUCK_ATTACK_S, DUCK_RELEASE_S)
+    bed *= _bed_gain(bed, active, effects_db)
+    duck = dsp.duck_gain(speech, duck_db, DUCK_LOOKAHEAD_S, DUCK_ATTACK_S, DUCK_RELEASE_S)
+    under = _under_voice(vo, (bed * duck[:, None]).mean(axis=1), speech, active)
     out = bed * duck[:, None] + vo[:, None]
     if loop:
         out = bed * duck[:, None]
         if room_db is not None:
-            floor = _room(library, policy, room_db, n, fades=False)
+            floor = _room(library, policy, room_db, n, fades=False, name=room_clip)
             if floor is not None:
                 out += floor
         out = dsp.circular_xfade(out, round(LOOP_XFADE_S * SR)) + vo[:, None]  # the voice is not wrapped
     elif room_db is not None:
-        floor = _room(library, policy, room_db, n)
+        floor = _room(library, policy, room_db, n, name=room_clip)
         if floor is not None:
             out += floor  # the floor: not ducked
 
     out = dsp.limit(out, PEAK_DBFS)
-    return out, _levels(out, speech, active)
+    return out, {**_levels(out, speech, active), "effects_under_voice_db": under}
+
+
+def _under_voice(vo: np.ndarray, effects: np.ndarray, speech: np.ndarray, active: np.ndarray) -> float | None:
+    """The voice's level less the ducked effects', during speech (the effects where they sound); None without both."""
+    both = speech & active
+    if not both.any():
+        return None
+    voice, fx = np.sqrt(np.mean(vo[speech] ** 2)), np.sqrt(np.mean(effects[both] ** 2))
+    return round(_to_db(float(voice)) - _to_db(float(fx)), 2) if voice > 0 and fx > 0 else None
 
 
 def render_mix(tl: Timeline, short: Short, takes_dir: Path | None, extra_bed: np.ndarray | None = None) -> np.ndarray:

@@ -111,7 +111,11 @@ recording with no voices, music or one-off sounds, at least a few seconds long. 
 synthesised) and natural-only allows it. `CLI validate SHORT` warns when none is cached, and the mix skips it.
 
 Settings: `sound.room_db` (default -50, LUFS-ish; `CLI settings set sound.room_db null` turns the floor off; the range
-is -80 to -20) and `sound.reverb`.
+is -80 to -20), `sound.reverb` and `sound.room_clip`.
+
+The mix uses the first cached `room` recording (by path). To pick another one, set `sound.room_clip` to its cache path,
+file name or source id (`CLI settings set sound.room_clip freesound:12345`; `null` goes back to the first). If it is not
+cached, or is a designed UI clip under `natural-only`, the mix says so in `notes` and uses the first one.
 
 ## sound_policy: natural-only
 
@@ -208,13 +212,16 @@ what you give it), before the bus is normalised.
    they sit in the same space. The voice and the room tone stay dry. `sound.reverb` false turns the reverb off. The
    `sound.py` bed is part of the bus: it gets the high-pass and the reverb too.
 2. **Levels.** The bus is set to -23 dBFS RMS where it sounds (a few short effects are not boosted to fill the
-   silence between them); the voice to -15 dBFS while speaking.
-3. **Ducking.** The bus drops 10 dB under speech. It starts to dip 60 ms before a line begins, so the effects are
+   silence between them; `sound.effects_db`, -50 to -15); the voice to -15 dBFS while speaking.
+3. **Ducking.** The bus drops 10 dB under speech (`sound.duck_db`, -30 to 0). It starts to dip 60 ms before a line begins, so the effects are
    already down when the voice arrives, and comes back over about 0.4 s.
 4. **Room tone** (above) is added last and is not ducked.
 5. **Limiter.** A transparent lookahead peak limiter (5 ms lookahead, 100 ms release) holds the sample peak at
    -1 dBFS. Nothing under that is touched.
 
-The `levels` it returns are measured on the finished mix (`06-build.md`). Captions-only shorts get the effects and
+The `levels` it returns are measured on the finished mix (`06-build.md`). `effects_under_voice_db` is how far the
+effects sit under the voice during speech (the room tone is not counted; `null` without both). Under 10 dB the mix warns
+you: lower `sound.effects_db` or `sound.duck_db`. A changed `effects_db`, `duck_db` or `room_clip` makes the mix stale,
+and the final edit makes it again. Captions-only shorts get the effects and
 the room tone alone. Re-run the mix whenever the timing, the narration, the effects or the cached recordings change
 (the build stage does it last).

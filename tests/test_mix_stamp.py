@@ -148,3 +148,60 @@ def test_a_failed_remix_is_a_refusal_naming_why(tmp_path, monkeypatch):
     monkeypatch.setattr(bsa_cli, "cmd_mix", boom)
     with pytest.raises(bsa_blender.CliError, match="needs re-making.*no timeline"):
         go()
+
+
+# --------------------------------------------------------------------------- the sound settings in the stamp
+
+SOUND = {"effects_db": -23.0, "duck_db": -10.0, "room_clip": None}
+
+
+def test_a_stamp_from_before_the_sound_settings_is_current_with_the_defaults(tmp_path):
+    sdir = _sdir_with_mix(tmp_path)
+    stamp_path(sdir).write_text(json.dumps({"master_version": MASTER_VERSION, "master": ON}), encoding="utf-8")
+    assert stale_reason(sdir, ON) is None and stale_reason(sdir, ON, SOUND) is None
+    for changed in ({"effects_db": -20.0}, {"duck_db": -6.0}, {"room_clip": "workshop"}):
+        assert "sound settings changed" in stale_reason(sdir, ON, {**SOUND, **changed}), changed
+
+
+def test_changing_a_sound_setting_makes_the_mix_stale(tmp_path):
+    sdir = _sdir_with_mix(tmp_path)
+    for values in (ON, OFF):
+        write_stamp(sdir, values, {**SOUND, "duck_db": -6.0})
+        assert stale_reason(sdir, values, {**SOUND, "duck_db": -6.0}) is None
+        assert "sound settings changed" in stale_reason(sdir, values, SOUND)
+
+
+def test_with_the_master_off_and_no_stamp_only_changed_sound_settings_are_stale(tmp_path):
+    sdir = _sdir_with_mix(tmp_path)
+    assert stale_reason(sdir, OFF, SOUND) is None
+    assert stale_reason(sdir, OFF, {**SOUND, "effects_db": -30.0}) is not None
+
+
+def test_cmd_mix_stamps_the_sound_settings_and_warns_when_effects_crowd_the_voice(home, pendulum):  # noqa: F811
+    ok(run(home, "settings", "set", "sound.effects_db", "-20"))
+    ok(run(home, "timeline", "pendulum"))
+    out = ok(run(home, "mix", "pendulum"))
+    stamp = json.loads((pendulum / "audio" / "mix.json").read_text(encoding="utf-8"))
+    assert stamp["sound"] == {"effects_db": -20.0, "duck_db": -10.0, "room_clip": None}
+    assert out["levels"]["effects_under_voice_db"] is None  # captions only
+    from test_targets import _narrated
+
+    _narrated(pendulum)
+    ok(run(home, "settings", "set", "sound.effects_db", "-15"))
+    ok(run(home, "settings", "set", "sound.duck_db", "0"))
+    ok(run(home, "timeline", "pendulum"))
+    out = ok(run(home, "mix", "pendulum"))
+    under = out["levels"]["effects_under_voice_db"]
+    assert under < 10 and any("under the voice" in w for w in out["warnings"])
+    ok(run(home, "settings", "set", "master.enabled", "false"))
+    unmastered = ok(run(home, "mix", "pendulum"))["levels"]["effects_under_voice_db"]
+    assert unmastered == pytest.approx(under, abs=0.1)  # a ratio: the master's gain does not move it
+
+
+def test_the_final_edit_remakes_a_mix_whose_sound_settings_changed(tmp_path, monkeypatch):
+    sdir, go, values = _edit(tmp_path, monkeypatch)
+    write_stamp(sdir, values)
+    settings.set_value("sound.duck_db", -6.0)
+    calls = _fake_mix(monkeypatch, sdir, values)
+    out = go()
+    assert len(calls) == 1 and "sound settings changed" in out["warnings"][0]

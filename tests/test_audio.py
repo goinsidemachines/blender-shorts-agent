@@ -579,3 +579,89 @@ def test_sixty_second_mix_is_fast(tmp_path):
     out, lv = mix(tl, _short(sfx), tmp_path, library=lib)
     assert time.time() - t0 < 8.0
     assert out.shape == (60 * SR, 2) and lv["peak_dbfs"] <= PEAK_DBFS + 1e-6
+
+
+# --------------------------------------------------------------------------- the sound balance settings
+
+
+def _speech_and_effects(tmp_path):
+    t = np.arange(3 * SR) / SR
+    _write_take(tmp_path / "l1.wav", 0.5 * np.sin(2 * np.pi * 440 * t))  # speech from 1.0 s to 4.0 s
+    return _timeline(300), _short([])
+
+
+def _steady_bed():
+    """10 s of quiet noise, so the effects are as loud under the voice as clear of it."""
+    return 0.05 * np.random.default_rng(3).standard_normal(10 * SR)
+
+
+def test_the_default_balance_is_sample_identical_to_naming_it(tmp_path):
+    tl, short = _speech_and_effects(tmp_path)
+    lib = _room_library(tmp_path)
+    plain, a = mix(tl, short, tmp_path, extra_bed=_steady_bed(), library=lib)
+    given, b = mix(tl, short, tmp_path, extra_bed=_steady_bed(), library=lib, effects_db=-23.0, duck_db=-10.0, room_clip=None)
+    assert np.array_equal(plain, given) and a == b
+
+
+def test_effects_db_and_duck_db_move_the_effects(tmp_path):
+    tl, short = _speech_and_effects(tmp_path)
+    _, base = mix(tl, short, tmp_path, extra_bed=_steady_bed(), reverb=False)
+    _, loud = mix(tl, short, tmp_path, extra_bed=_steady_bed(), reverb=False, effects_db=-18)
+    assert loud["bed_dbfs"] == pytest.approx(base["bed_dbfs"] + 5, abs=0.3)
+    assert loud["voice_dbfs"] == pytest.approx(base["voice_dbfs"], abs=1.0)
+    _, deep = mix(tl, short, tmp_path, extra_bed=_steady_bed(), reverb=False, duck_db=-20)
+    assert deep["effects_under_voice_db"] == pytest.approx(base["effects_under_voice_db"] + 10, abs=1.5)  # speech starts before the duck is fully down
+    _, none = mix(tl, short, tmp_path, extra_bed=_steady_bed(), reverb=False, duck_db=0, effects_db=-15)
+    assert none["effects_under_voice_db"] == pytest.approx(0, abs=1.0)
+
+
+def test_effects_under_voice_is_the_voice_less_the_ducked_effects_bus(tmp_path):
+    tl, short = _speech_and_effects(tmp_path)
+    _, lv = mix(tl, short, tmp_path, extra_bed=_steady_bed(), reverb=False)
+    assert lv["effects_under_voice_db"] == pytest.approx(-15 - (-23 - 10), abs=1.0)
+    with_room = mix(tl, short, tmp_path, extra_bed=_steady_bed(), reverb=False, library=_room_library(tmp_path),
+                    room_db=-25)[1]
+    assert with_room["effects_under_voice_db"] == lv["effects_under_voice_db"]  # the room tone is no part of it
+    assert mix(tl, short, None, extra_bed=_steady_bed())[1]["effects_under_voice_db"] is None  # no voice
+    assert mix(tl, _short([]), tmp_path)[1]["effects_under_voice_db"] is None  # no effects
+
+
+def _two_room_clips(tmp_path):
+    cache = tmp_path / ".assets-cache"
+    lib = _room_library(tmp_path)
+    rel = "sounds/q/Workshop Air.wav"
+    (cache / rel).parent.mkdir(parents=True, exist_ok=True)
+    _write_take(cache / rel, 0.05 * np.sin(2 * np.pi * 300 * np.arange(3 * SR) / SR))
+    lib.add([{"path": rel, "kinds": ["room"], "asset": "sfx-freesound-42", "source": "Freesound (x)",
+              "license": "CC0", "name": "Workshop Air"}])  # fmt: skip
+    lib.save()
+    return recorded.Library(cache)
+
+
+def test_room_clip_is_chosen_by_path_name_or_source_id(tmp_path):
+    lib = _two_room_clips(tmp_path)
+    assert recorded.room_clip(lib)["path"] == "sounds/p/roomtone.wav"  # the first by path, as before
+    want = "sounds/q/Workshop Air.wav"
+    for name in (want, "Workshop Air.wav", "workshop air", "sfx-freesound-42", "freesound:42",
+                 "sfx-freesound-42/Workshop Air"):  # fmt: skip
+        assert recorded.room_clip(lib, "any", name)["path"] == want, name
+        assert recorded.room_status(lib, "any", -50.0, name)["clip"] == want
+        assert "note" not in recorded.room_status(lib, "any", -50.0, name)
+    default, _ = mix(_timeline(300), _short([]), None, library=lib)
+    chosen, _ = mix(_timeline(300), _short([]), None, library=lib, room_clip="workshop air")
+    assert not np.array_equal(default, chosen)
+
+
+def test_an_unknown_or_forbidden_room_clip_falls_back_with_a_note(tmp_path):
+    lib = _two_room_clips(tmp_path)
+    st = recorded.room_status(lib, "any", -50.0, "nothing")
+    assert st["used"] and st["clip"] == "sounds/p/roomtone.wav" and "'nothing'" in st["note"]
+    assert any("'nothing'" in n for n in recorded.report([], st)["notes"])
+    a, _ = mix(_timeline(300), _short([]), None, library=lib)
+    b, _ = mix(_timeline(300), _short([]), None, library=lib, room_clip="nothing")
+    assert np.array_equal(a, b)
+    next(c for c in lib.clips if "Workshop" in c["path"])["designed"] = True
+    st = recorded.room_status(lib, "natural-only", -50.0, "workshop air")
+    assert st["clip"] == "sounds/p/roomtone.wav" and "natural-only" in st["note"]
+    assert "note" not in recorded.room_status(lib, "natural-only", None, "workshop air") or \
+        "off" in recorded.room_status(lib, "natural-only", None, "workshop air")["note"]
