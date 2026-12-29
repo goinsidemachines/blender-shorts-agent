@@ -25,6 +25,11 @@ measured.
   whether the callback is meant, only whether any word comes back. Script.
 - `payoff_by_s`: the shot marked `"payoff": true` in short.json starts by this second. No marked shot is a warning
   "mark the payoff shot". After narration.
+- `label_min_s` [base, per word]: every callout, label and title card is on screen at least base + per word x its words
+  seconds, on the frames the edit draws (a label and a title card last their shot; a callout lasts from its word to the
+  end of its fade; title cards show only with a brand kit). After narration.
+- `max_syllables`: no spoken word has more syllables than this. Syllables are guessed from the spelling (`syllables`):
+  a plain heuristic, not a dictionary. Script.
 - `motion_at_frame_1` true: after the build, the camera or an animated object already moves between frame 1 and
   frame 2 (Blender; `bsa.blender.targetcheck`, run with the scene checks).
 """
@@ -44,7 +49,8 @@ GROUP = "targets"
 FILE = "targets.json"  # review/targets.json: the last rows
 STAGES = ("story", "storyboard", "narration", "final")
 # key -> (default, low, high, kind, what it is, the stage it is first measured on)
-# kind: "range" [min, max]; "int?" / "num?" a whole number / a number or null = off; "flag" true, or null/false = off
+# kind: "range" [min, max]; "pair" two numbers, each from low to high; "int?" / "num?" a whole number / a number or
+# null = off; "flag" true, or null/false = off
 SPEC: dict[str, tuple] = {
     "wpm": (None, 60, 400, "range", "spoken pace, words per second of speech x 60: [min, max]", "narration"),
     "max_pause_s": (None, 0, 5, "num?", "the longest silence inside the voice, seconds", "narration"),
@@ -62,6 +68,8 @@ SPEC: dict[str, tuple] = {
     "hook_callback": (None, None, None, "flag", "the last line echoes the first line or the title", "story"),
     "payoff_by_s": (None, 0, 600, "num?", "the payoff shot starts by this second", "narration"),
     "motion_at_frame_1": (None, None, None, "flag", "something already moves between frames 1 and 2", "final"),
+    "label_min_s": (None, 0, 10, "pair", "seconds each label stays up: [base, per word]", "narration"),
+    "max_syllables": (None, 1, 20, "int?", "the most syllables in a spoken word", "story"),
 }
 
 
@@ -84,12 +92,13 @@ def check(key: str, value):
         if not isinstance(value, bool):
             raise ValueError(f"{GROUP}.{key} ({what}) must be true, false or null, got {value!r}")
         return value
-    if kind == "range":
+    if kind in ("range", "pair"):
         if not (isinstance(value, list | tuple) and len(value) == 2 and all(_num(v) for v in value)):
-            raise ValueError(f"{GROUP}.{key} ({what}) must be [min, max] or null, got {value!r}")
+            shape = "[min, max]" if kind == "range" else "two numbers, such as [1.5, 0.3],"
+            raise ValueError(f"{GROUP}.{key} ({what}) must be {shape} or null, got {value!r}")
         if not all(lo <= v <= hi for v in value):
             raise ValueError(f"{GROUP}.{key} ({what}) must have both numbers from {lo:g} to {hi:g}, got {value!r}")
-        if value[0] > value[1]:
+        if kind == "range" and value[0] > value[1]:
             raise ValueError(f"{GROUP}.{key} ({what}) must have min at most max, got {value!r}")
         return [float(value[0]), float(value[1])]
     whole = kind == "int?"
@@ -266,18 +275,41 @@ _SINGLE = {"half": 0.5, "double": 2.0, "twice": 2.0, "triple": 3.0}
 _TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[a-z]+", re.IGNORECASE)
 
 
+def syllables(word: str) -> int:
+    """A guess at a word's syllables from its spelling: a plain heuristic, not a dictionary. It counts the groups of
+    vowels (a, e, i, o, u, y) after dropping a silent ending (the e of "make", the ed of "jumped"). It can be one off,
+    most often low where two vowels are said apart ("create")."""
+    w = re.sub(r"[^a-z]", "", str(word).lower())
+    if len(w) <= 3:
+        return 1
+    w = re.sub(r"(?:[^laeiouysxzhcg]es|[^aeiouytd]ed|[^laeiouy]e)$", lambda m: m.group(0)[0], w)
+    return max(1, len(re.findall(r"[aeiouy]+", w.removeprefix("y"))))
+
+
+def long_words(short, limit: int) -> list[tuple[str, int]]:
+    """(word, syllables) of each spoken word over `limit`, once each, in the order first said. Digits are not words."""
+    found: dict[str, int] = {}
+    for ln in short.lines:
+        for word in re.findall(r"[a-z]+(?:'[a-z]+)?", plain(spoken_text(ln)).lower().replace("’", "'")):
+            n = syllables(word.split("'")[0])
+            if n > limit:
+                found.setdefault(word, n)
+    return list(found.items())
+
+
 def numbers_in(text) -> list[float]:
     """The numbers in `text`, in order, as values: digits (1,000 and 3.5 and 50% count once each), number words (a run
-    like "twenty five" or "two hundred and five" is one number) and half, double, twice, triple."""
+    like "twenty five" or "two hundred and five" is one number; digits take a scale word too: "2.3 million") and half,
+    double, twice, triple."""
     out: list[float] = []
     total = cur = 0  # a number being read from words: total (thousands and up) + cur (below a thousand)
     open_ = False
-    last = None  # the kind of the last number word: "unit", "teen", "tens", "scale"
+    last = None  # the kind of the last number word: "digits", "unit", "teen", "tens", "scale"
 
     def close():
         nonlocal total, cur, open_, last
         if open_:
-            out.append(float(total + cur))
+            out.append(round(float(total + cur), 6))
         total = cur = 0
         open_, last = False, None
 
@@ -285,7 +317,8 @@ def numbers_in(text) -> list[float]:
         tok = m.group(0).lower()
         if tok[0].isdigit():
             close()
-            out.append(float(tok.replace(",", "")))
+            cur = float(tok.replace(",", ""))
+            open_, last = True, "digits"
             continue
         if tok == "and" and open_:  # "two hundred and five"
             continue
@@ -361,7 +394,7 @@ def notes_of(rows: list[dict]) -> list[str]:
 
 
 def script_rows(short, values: dict) -> list[dict]:
-    """max_numbers and hook_callback: from the lines alone."""
+    """max_numbers, hook_callback and max_syllables: from the lines alone."""
     rows = []
     if "max_numbers" in values and short.lines:
         n = sum(len(numbers_in(spoken_text(ln))) for ln in short.lines)
@@ -384,6 +417,13 @@ def script_rows(short, values: dict) -> list[dict]:
             )
             rows.append(row("hook_callback", "story", sorted(shared) or "no shared word", "a shared word", bool(shared),
                             text))  # fmt: skip
+    if "max_syllables" in values and short.lines:
+        limit = values["max_syllables"]
+        over = long_words(short, limit)
+        listed = ", ".join(f"{w} ({n})" for w, n in over)
+        text = (f"spoken words over {limit} syllables (a spelling-based guess): {listed}" if over
+                else f"no spoken word over {limit} syllables")
+        rows.append(row("max_syllables", "story", [w for w, _ in over], f"at most {limit}", not over, text))
     return rows
 
 
@@ -456,6 +496,71 @@ def timeline_rows(short, tl, values: dict) -> list[dict]:
                 )
             )
     return rows
+
+
+def _cues(short, tl, sdir: Path | None) -> dict:
+    """The callouts' frames as the edit draws them: source/callouts.json when it was made for this timeline and these
+    callouts, else worked out again (without Whisper's word times). ValueError when an `on` word is not spoken."""
+    from bsa import callouts
+    from bsa.freshness import StaleError
+    from bsa.timeline import timeline_hash, to_json
+
+    if sdir is not None:
+        try:
+            made = callouts.load(sdir, timeline_hash(json.loads(json.dumps(to_json(tl)))))
+        except StaleError:
+            made = None
+        wanted = {s.id: [c.text for c in callouts.callouts_of(s)] for s in short.shots if callouts.callouts_of(s)}
+        if made is not None and {sid: [c["text"] for c in cues] for sid, cues in made.items()} == wanted:
+            return made
+    return callouts.cue_frames(short, tl, None)
+
+
+def label_rows(short, tl, values: dict, settings: dict | None, sdir: Path | None = None) -> list[dict]:
+    """label_min_s: a row for each callout, label and title card that is up too briefly, else one row saying all are
+    long enough. Title cards are counted only with a brand kit: without one the edit does not draw them."""
+    if "label_min_s" not in values:
+        return []
+    from bsa import kit
+    from bsa.callout_layout import visible_range
+    from bsa.short import label_text, title_lines
+
+    base, per_word = values["label_min_s"]
+    wanted = f"at least {_fmt(base)} s + {_fmt(per_word)} s a word"
+    kit_on = kit.kit_for(settings or {}, short) is not None
+    spans = {s.id: s for s in tl.shots}
+    notes = []
+    try:
+        cues = _cues(short, tl, sdir)
+    except ValueError as exc:
+        cues = {}
+        notes.append(row("label_min_s", "narration", None, wanted, None,
+                         f"label_min_s: callouts not measured ({exc})"))  # fmt: skip
+    items = []  # (shot id, what, text, frames on screen)
+    for shot in short.shots:
+        span = spans.get(shot.id)
+        if span is None:
+            continue
+        n = span.f1 - span.f0 + 1
+        items += [(shot.id, "label", label_text(label), n) for label in shot.labels]
+        title = " ".join(title_lines(shot)[0])
+        if kit_on and title:
+            items.append((shot.id, "title card", title, n))
+        for cue in cues.get(shot.id) or []:
+            f0, f1 = visible_range(cue, span)
+            items.append((shot.id, "callout", cue["text"], f1 - f0 + 1))
+    rows = []
+    for sid, what, text, frames in items:
+        seconds = frames / tl.fps
+        needed = round(base + per_word * count_words(text), 2)
+        if seconds + 1e-9 < needed:
+            rows.append(row("label_min_s", "narration", round(seconds, 2), wanted, False,
+                            f"shot {sid}: {what} {plain(text)!r} is on screen {seconds:.2f} s, needs {needed:g} s",
+                            shot=sid, needed=needed))  # fmt: skip
+    if not rows and not notes:
+        rows.append(row("label_min_s", "narration", len(items), wanted, True,
+                        "every callout, label and title card is on screen long enough"))  # fmt: skip
+    return rows + notes
 
 
 # ------------------------------------------------------------------------------------------------------------ audio
@@ -561,17 +666,17 @@ def pause_rows(tl, takes_dir: Path, values: dict, stage: str = "narration") -> l
 
 
 def measure(short, values: dict, tl=None, takes_dir: Path | None = None, narrated: bool = False,
-            stage: str = "narration") -> list[dict]:  # fmt: skip
+            stage: str = "narration", settings: dict | None = None, sdir: Path | None = None) -> list[dict]:  # fmt: skip
     """Every target in `values` (the active ones) that can be measured now. A target that needs the narration, before
     there is one, is a row with ok None saying so (information, not a warning). Nothing set: []."""
     if not values:
         return []
     rows = script_rows(short, values) + storyboard_rows(short, values)
-    needs = [k for k in ("wpm", "max_pause_s", "length_s", "payoff_by_s") if k in values]
+    needs = [k for k in ("wpm", "max_pause_s", "length_s", "payoff_by_s", "label_min_s") if k in values]
     if needs and (not narrated or tl is None):
         rows += [row(k, SPEC[k][5], None, None, None, f"{k}: measured after narration (no voice yet)") for k in needs]
     elif needs:
-        rows += timeline_rows(short, tl, values)
+        rows += timeline_rows(short, tl, values) + label_rows(short, tl, values, settings, sdir)
         if takes_dir is not None:
             rows += wpm_rows(short, takes_dir, values) + pause_rows(tl, takes_dir, values, stage)
     if "motion_at_frame_1" in values:
@@ -626,6 +731,6 @@ def report(sdir: Path, short, settings: dict | None, tl=None, takes_dir: Path | 
     if not values:
         clear(sdir)
         return {"rows": [], "warnings": [], "notes": []}
-    rows = measure(short, values, tl, takes_dir, narrated, stage)
+    rows = measure(short, values, tl, takes_dir, narrated, stage, settings, sdir)
     merged = write_rows(sdir, rows)
     return {"rows": merged, "warnings": warnings_of(rows), "notes": notes_of(rows)}

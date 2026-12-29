@@ -126,10 +126,20 @@ warns when a `source/*.py` file assigns to `bsa.timeline` constants: move those 
 
 A preset is a named, reusable block of those values, so a user keeps one style instead of re-setting eight numbers.
 It is an object with `timing` and/or `captions` (the same keys as above) and optionally `"extend": "<other preset>"`
-(that one is applied first). Two presets ship: `explainer` (empty: the defaults above) and `fast-loop` (tight gaps and
+(that one is applied first). Three presets ship: `explainer` (empty: the defaults above) and `fast-loop` (tight gaps and
 short caption cards: `timing` lead_in_s 0.05, gap_s 0.2, tail_s 0.1, take_tail_s 0.12, end_card_s 0; `captions`
-max_words 3, max_chars 18, orphan_max_chars 6). The user's own presets live in the settings key `presets`; one with a
-shipped name replaces the shipped one. A preset can never hold the render engine (or any `render` key): the engine is
+max_words 3, max_chars 18, orphan_max_chars 6) and `clear-explainer` (slow and plain: `timing` gap_s 0.4, tail_s 0.6;
+`captions` max_words 5; `targets` wpm 135-155, length_s 30-40, label_min_s [1.5, 0.3], max_syllables 3, max_numbers 3).
+Targets only warn (`07-checks.md`). Two of them in plain words:
+
+- `targets.label_min_s` `[base, per word]`: every callout, label and title card stays on screen at least base + per word
+  x its words seconds. A miss names the shot, the text, the seconds it has and the seconds it needs. Title cards count
+  only with a brand kit. Measured after narration.
+- `targets.max_syllables`: lists spoken words with more syllables than this. Syllables are guessed from the spelling, so
+  it can be one off.
+
+The user's own presets live in the settings key `presets`; one with a shipped name
+replaces the shipped one. A preset can never hold the render engine (or any `render` key): the engine is
 always the user's choice per short.
 
 Choose one with `CLI settings set style_preset NAME` (null = `explainer`) for every short, or `"preset": "NAME"` in a

@@ -335,8 +335,8 @@ def problems(settings: dict, short=None) -> list[str]:
     except Exception:  # noqa: BLE001
         return []
     if merged["style"] is None:  # no kit: shorts render as today, so only the kit-only fields are reported
-        return [f"shot {s.id} has a title card, category, step or value bars, which only show with a brand kit "
-                "(brand.style): set one up or remove them" for s in shots if _has_card_fields(s)]  # fmt: skip
+        return [f"shot {s.id} has {', '.join(_card_fields(s))}, which only show with a brand kit (brand.style): set "
+                "one up, or use labels instead" for s in shots if _has_card_fields(s)]  # fmt: skip
     names = sorted(merged["categories"])
     for s in shots:
         cat = getattr(s, "category", None)
@@ -421,8 +421,13 @@ def logo_missing(logo: dict | None) -> str | None:
     return None
 
 
+def _card_fields(shot) -> list[str]:
+    """The shot's fields that only a brand kit draws."""
+    return [k for k in ("title_card", "category", "step", "bars") if getattr(shot, k, None)]
+
+
 def _has_card_fields(shot) -> bool:
-    return any(getattr(shot, k, None) for k in ("title_card", "category", "step", "bars"))
+    return bool(_card_fields(shot))
 
 
 def advice(settings: dict) -> list[str]:

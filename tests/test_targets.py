@@ -457,3 +457,107 @@ def test_the_page_shows_targets_beside_their_stage_and_keeps_versions(tmp_path):
     assert _stage(snap, "narration")["content"]["targets"][0]["text"] == "pace 150 wpm, target 100–120"
     for name in ("story", "storyboard", "narration"):  # a target never moves a stage's version
         assert _stage(snap, name)["version"] == _stage(plain, name)["version"], name
+
+
+# ------------------------------------------------------------------------------------------- clear explainer targets
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("2.3 million gallons", [2300000]),
+        ("50 thousand", [50000]),
+        ("3 hundred and five", [305]),
+        ("in 1940 two men", [1940, 2]),
+        ("100 five", [100, 5]),
+        ("5 and 6", [5, 6]),
+    ],
+)
+def test_numbers_in_digits_take_a_scale_word(text, want):
+    assert targets.numbers_in(text) == [float(w) for w in want]
+
+
+def test_new_target_settings_check_their_values():
+    assert targets.check("label_min_s", [1.5, 0.3]) == [1.5, 0.3]  # base may be above the per-word part
+    assert targets.check("max_syllables", 3) == 3 and targets.check("label_min_s", None) is None
+    for key, bad in [("label_min_s", 1.5), ("label_min_s", [1]), ("label_min_s", ["a", 1]), ("label_min_s", [-1, 0]),
+                     ("label_min_s", [1, 11]), ("max_syllables", 0), ("max_syllables", 2.5),
+                     ("max_syllables", "3")]:  # fmt: skip
+        with pytest.raises(ValueError, match=f"targets.{key}"):
+            targets.check(key, bad)
+
+
+def test_syllables_is_a_plain_heuristic():
+    for word, n in [("cat", 1), ("water", 2), ("make", 1), ("table", 2), ("jumped", 1), ("wanted", 2),
+                    ("makes", 1), ("every", 3), ("electricity", 5), ("beautiful", 3)]:  # fmt: skip
+        assert targets.syllables(word) == n, word
+
+
+def test_max_syllables_lists_the_long_spoken_words():
+    lines = [Line("l1", "The *electricity* runs.", "s1"), Line("l2", "Big words.", "s2", say="Extraordinary words.")]
+    miss = next(r for r in targets.script_rows(_short(lines), {"max_syllables": 3}))
+    assert miss["ok"] is False and miss["stage"] == "story"
+    assert miss["measured"] == ["electricity", "extraordinary"]
+    assert "electricity" in miss["text"] and "extraordinary" in miss["text"] and "3" in miss["text"]
+    ok_ = targets.script_rows(_short([Line("l1", "The water runs.", "s1")]), {"max_syllables": 3})[0]
+    assert ok_["ok"] is True
+
+
+def _label_short(shots, lines=None):
+    return _short(lines or [Line("l1", "Turn the small wheel now.", "s1")], shots)
+
+
+def test_label_min_s_measures_every_label_over_its_shot():
+    shots = [Shot("s1", "One", "p", "sc", min_s=2.0, labels=["Small wheel"]),
+             Shot("s2", "Two", "p", "sc", min_s=1.0, labels=[{"text": "A much longer label here", "near": "Gear"}])]  # fmt: skip
+    short = _label_short(shots)
+    tl = build_timeline(short, {"l1": 0.5})
+    spans = {s.id: (s.f1 - s.f0 + 1) / tl.fps for s in tl.shots}
+    rows = targets.label_rows(short, tl, {"label_min_s": [1.0, 0.3]}, {})
+    assert [r["shot"] for r in rows] == ["s2"]  # s1's 2 words need 1.6 s of its 2+ s; s2's 5 words need 2.5 s
+    miss = rows[0]
+    assert miss["ok"] is False and miss["stage"] == "narration" and miss["measured"] == round(spans["s2"], 2)
+    assert miss["needed"] == 2.5 and "A much longer label here" in miss["text"] and "2.5 s" in miss["text"]
+    good = targets.label_rows(short, tl, {"label_min_s": [0.1, 0.0]}, {})
+    assert len(good) == 1 and good[0]["ok"] is True
+
+
+def test_label_min_s_counts_title_cards_only_when_a_kit_draws_them():
+    shots = [Shot("s1", "One", "p", "sc", min_s=1.0, title_card=["How it", "really works"])]
+    short = _label_short(shots, [Line("l1", "Go.", "s1")])
+    tl = build_timeline(short, {"l1": 0.3})
+    values = {"label_min_s": [5.0, 0.0]}
+    assert targets.label_rows(short, tl, values, {})[0]["ok"] is True  # no kit: not drawn, nothing to hold
+    kit = {"brand": {"mode": "brand", "style": "toy"}}
+    miss = targets.label_rows(short, tl, values, kit)[0]
+    assert miss["ok"] is False and "title card" in miss["text"]
+
+
+def test_label_min_s_measures_callouts_on_the_frames_the_edit_draws(tmp_path):
+    from bsa import callouts
+    from bsa.callout_layout import visible_range
+
+    shots = [Shot("s1", "One", "p", "sc", min_s=6.0, callouts=[
+        {"text": "Drive wheel", "near": "Gear", "on": "wheel", "hold_s": 0.5}])]  # fmt: skip
+    short = _label_short(shots)
+    tl = build_timeline(short, {"l1": 2.0})
+    cue = callouts.cue_frames(short, tl, None)["s1"][0]
+    f0, f1 = visible_range(cue, tl.shots[0])
+    miss = targets.label_rows(short, tl, {"label_min_s": [1.5, 0.3]}, {})[0]
+    assert miss["ok"] is False and miss["measured"] == round((f1 - f0 + 1) / tl.fps, 2) and "callout" in miss["text"]
+    # source/callouts.json, when it matches this timeline, is what the edit draws (Whisper's word times)
+    (tmp_path / "source").mkdir()
+    callouts.write(tmp_path, short, tl, {"l1": [("Turn", 0, 0.1), ("the", 0.1, 0.2), ("small", 0.2, 0.3),
+                                                ("wheel", 1.9, 2.0)]})  # fmt: skip
+    cue = json.loads((tmp_path / "source" / "callouts.json").read_text(encoding="utf-8"))["shots"]["s1"][0]
+    f0, f1 = visible_range(cue, tl.shots[0])
+    again = targets.label_rows(short, tl, {"label_min_s": [9.0, 0.0]}, {}, tmp_path)[0]
+    assert again["measured"] == round((f1 - f0 + 1) / tl.fps, 2)
+
+
+def test_label_min_s_waits_for_the_narration():
+    short = _label_short([Shot("s1", "One", "p", "sc", labels=["x"])])
+    row = next(r for r in targets.measure(short, {"label_min_s": [1.0, 0.3]}) if r["target"] == "label_min_s")
+    assert row["ok"] is None and "after narration" in row["text"]
+    rows = targets.measure(short, {"label_min_s": [1.0, 0.3]}, build_timeline(short, {"l1": 1.0}), narrated=True)
+    assert [r["target"] for r in rows] == ["label_min_s"] and rows[0]["ok"] is not None
