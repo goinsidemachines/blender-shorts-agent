@@ -2012,3 +2012,51 @@ def test_callout_cues_are_read_from_the_file_beside_the_blend():
     bpy.ops.wm.save_as_mainfile(filepath=str(short_dir / "blend" / "short.blend"))
     found = [f for f in checks.run_checks(sc, _timeline(), short=_callout_short()) if f.check == "callout"]
     assert len(found) == 1 and found[0].frame == 5, found
+
+
+def test_a_small_part_far_from_the_origin_is_not_inside_out():
+    """A 4 mm cube 12 m from its mesh's origin: its volume is measured about the part itself, so it keeps its sign."""
+    sc = _scene()
+    for name, centre in (("Small", (-7.0, 9.0, 3.3)), ("Other", (12.0, 12.0, 12.0))):
+        obj = _material_boxes(name, [(centre, (0.004, 0.004, 0.004), "steel")], location=(0, 0, 0))
+        assert not _found(sc, "normals", name), _found(sc, "normals", name)
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bmesh.ops.reverse_faces(bm, faces=bm.faces)
+        bm.to_mesh(obj.data)
+        bm.free()
+        found = _found(sc, "normals", name, "error")
+        assert len(found) == 1 and "inside out" in found[0].message, found
+
+
+def test_lengths_in_messages_follow_the_unit_scale():
+    """In a centimetre scene (0.01) a 0.05-unit gap is 0.5 mm. The thresholds stay in Blender units."""
+    sc = _scene()
+    sc.unit_settings.scale_length = 0.01
+    bake.tag(_cube("Hover", (-3, 0, 0.55)), "grounded")
+    found = _found(sc, "floating", "Hover")
+    assert len(found) == 1 and "floats 0.5 mm above 'Floor'" in found[0].message, found
+    _cube("Left", (0, 0, 0.5))
+    _cube("Right", (0.7, 0.2, 0.6))  # 0.3 units inside Left
+    found = _found(sc, "overlap", severity="error")
+    assert len(found) == 1 and "3 mm inside" in found[0].message, found
+    assert abs(found[0].depth - 0.003) < 1e-4, found  # rows carry metres, for the overlap summary
+    bpy.data.objects.remove(bpy.data.objects["Right"])
+    _ledge("Tower", "white", "glass")
+    found = _found(sc, "self_zfight", "Tower")
+    assert len(found) == 1 and "4 cm²" in found[0].message, found
+
+
+def test_a_mesh_with_too_many_face_pairs_is_partly_tested_and_says_so():
+    sc = _scene()
+    _ledge("Tower", "white", "glass")
+    tests, tris = checks.PLANE_MAX_TESTS, checks.PLANE_MAX_TRIS
+    try:
+        for name, value in (("PLANE_MAX_TESTS", 1), ("PLANE_MAX_TRIS", 4)):
+            setattr(checks, name, value)
+            found = [f for f in _found(sc, "self_zfight", "Tower") if "only partly tested" in f.message]
+            assert len(found) == 1 and found[0].severity == "warning" and "'Tower'" in found[0].message, found
+            checks.PLANE_MAX_TESTS, checks.PLANE_MAX_TRIS = tests, tris
+    finally:
+        checks.PLANE_MAX_TESTS, checks.PLANE_MAX_TRIS = tests, tris
+    assert not [f for f in _found(sc, "self_zfight", "Tower") if "partly" in f.message]

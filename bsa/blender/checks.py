@@ -29,7 +29,8 @@ pairs that did not change are not tested again, so static scenery costs nothing 
 only when one part moved against the other by more than POSE_TOL (0.25 mm) since a pose it was measured in: parts
 that move together (a room swaying as a whole on its tower) are measured once. Pops use every frame.
 
-Tolerances (scene units are metres):
+Tolerances (in Blender units, read as metres here; scene.unit_settings.scale_length changes only the lengths and
+areas that messages print):
 - overlap: where two objects' faces intersect, they interpenetrate when two faces each cross the other's plane by
   more than OVERLAP_TOL (2 mm) on both sides, or when a vertex or face centre of an intersecting face lies more than
   OVERLAP_TOL behind the other object's surface (flush, axis-aligned overlaps). Surfaces that merely touch (a box
@@ -160,7 +161,7 @@ from bsa.blender.bake import (
 )
 from bsa.blender.styles import BEVEL as STYLE_BEVEL
 from bsa.callouts import callouts_of
-from bsa.findings import cap_pairs, metres, not_listed
+from bsa.findings import cap_pairs, in_scene, length, not_listed
 from bsa.image_checks import Finding
 from bsa.layout import Rect
 from bsa.pops import find_pops, reference_frames
@@ -194,6 +195,9 @@ PLANE_CELL = 0.25  # normal components are bucketed this coarsely to find faces 
 PLANE_MARGIN = 2 * math.sin(math.radians(0.5)) * 1.01  # ...and a face within this of a bucket's edge joins both
 PLANE_BIG_CELLS = 64  # faces covering more grid cells than this are tested against their plane group directly
 PLANE_MAX_PAIRS = 20000  # overlapping face pairs measured per mesh (the area of a mesh with more is a lower bound)
+PLANE_MAX_TRIS = 600_000  # of a bigger mesh only this many of its largest faces are tested for z-fighting...
+PLANE_MAX_TESTS = 30_000_000  # ...and at most this many face pairs are compared per mesh; both give a warning
+PLANE_CHUNK = 500_000  # face pairs compared at a time (bounds memory)
 GROUND_TOL = 0.002
 GROUND_RAY_LIFT = 0.01  # rays start this far above the lowest point, so a support sunk into slightly is found
 GROUND_MAX_RAYS = 64
@@ -393,6 +397,7 @@ def _cap_overlaps(findings: list[Finding]) -> list[Finding]:
 class _Run:
     def __init__(self, scene):
         self.scene = scene
+        self.unit = _unit_scale(scene)  # metres per Blender unit: what messages print (thresholds stay in units)
         self.view_layer = _view_layer(scene)
         self.depsgraph = _depsgraph(scene, self.view_layer)
         self.findings: list[Finding] = []
@@ -722,7 +727,8 @@ class _Run:
             frame, depth, at = max(hits, key=lambda h: h[1])
             self.add("camera_below_ground", "error", ground, frame,
                      f"the camera{f' {cam.name!r}' if cam else ''} is under {ground!r} in shot {span.id!r} (frames "
-                     f"{viewer.frame_spans(frames, max(1, every))}; at frame {frame} it is at {_point(at)}, {metres(depth)} below its top): "
+                     f"{viewer.frame_spans(frames, max(1, every))}; at frame {frame} it is at {_point(at)}, "
+                     f"{length(depth, self.unit)} below its top): "
                      "the shot sees the ground's underside. Raise the camera above the ground's top (frame the "
                      "subject from above its base), or lower the ground", key=(ground, span.id))  # fmt: skip
         shot = self.short_shot(span.id)
@@ -973,7 +979,13 @@ class _Run:
         self.coplanar_done.add(done)
         centre = (local.co.min(0) + local.co.max(0)) / 2
         tris = ((local.co - centre) @ lin.T)[local.idx]
-        found = _coplanar_faces(tris, local.poly, _step_tol(step))
+        partial: list[str] = []
+        found = _coplanar_faces(tris, local.poly, _step_tol(step), partial)
+        if partial:
+            self.add("self_zfight", "warning", obj.name, frame, f"z-fighting inside {obj.name!r} was only partly "
+                     f"tested, to keep the check from stalling ({' and '.join(partial)}): faces that flicker may be "
+                     "missed. Look at it closely in the stills, or split the mesh into smaller objects",
+                     key=(obj.name, "partial"))  # fmt: skip
         if not len(found):
             return
         slots = obj.evaluated_get(self.depsgraph).material_slots
@@ -989,6 +1001,8 @@ class _Run:
             groups.setdefault(pair, []).append((area, at))
         for (a, b), hits in sorted(groups.items()):
             area = sum(h[0] for h in hits)
+            real = area * self.unit**2
+            shown = _area(real) if self.unit == 1.0 or real >= 5e-8 else f"{real * 1e6:.2g} mm²"
             c = sum(h[0] * h[1] for h in hits) / area + origin
             where = f"({round(c[0], 2) + 0.0:.2f}, {round(c[1], 2) + 0.0:.2f}, {round(c[2], 2) + 0.0:.2f})"
             if a != b:
@@ -996,7 +1010,7 @@ class _Run:
             else:
                 severity, mats = "warning", f"material {a!r} (the same on both)"
             self.add("self_zfight", severity, obj.name, frame, f"z-fighting inside one mesh: faces with {mats} lie "
-                     f"on the same plane, face the same way and overlap ({_area(area)} around {where}), so they "
+                     f"on the same plane, face the same way and overlap ({shown} around {where}), so they "
                      "flicker in the render. Joined boxes are the usual cause: tuck one face inside the other, or "
                      "stop one part at the other's face", key=(obj.name, a, b))  # fmt: skip
 
@@ -1019,7 +1033,8 @@ class _Run:
         frame, worst = max(bad, key=lambda b: (b[1].depth, -b[0]))
         more = f" ({len(bad)} pairs of parts in all)" if len(bad) > 1 else ""
         self.add("self_overlap", "warning", name, frame, f"hero mesh has loose parts that pass into each other: the "
-                 f"{worst.inner} is {metres(worst.depth)} inside the {worst.outer}{more}. They read as one solid: "
+                 f"{worst.inner} is {length(worst.depth, self.unit)} inside the {worst.outer}{more}. "
+                 "They read as one solid: "
                  "end one part at the other's surface, or make them separate objects", key=(name,))  # fmt: skip
 
     def track_contacts(self, frame):
@@ -1051,7 +1066,8 @@ class _Run:
             d, frame = rec["worst"]
             self.add("contact_parent", "warning", a, frame, f"{a!r} and {b!r} are tagged contact but follow "
                      f"different moving parents ({_follows(a, moves_a)}, {_follows(b, moves_b)}), and where they "
-                     f"meet drifts {metres(d)} apart in shot {shot.id!r} (most at frame {frame}). A part rebuilt "
+                     f"meet drifts {length(d, self.unit)} apart in shot {shot.id!r} (most at frame {frame}). "
+                     "A part rebuilt "
                      "with a new constructor may have lost its parent: parent both to the moving part they share. If "
                      "one really moves against the other through its parent (a foot stepping on a floor), ignore "
                      "this", key=(a, b))  # fmt: skip
@@ -1087,10 +1103,12 @@ class _Run:
             if group is not None and group[2]:  # one solid, or members free to mesh: not tested
                 continue
             exempt = _exemption(by_name[a], by_name[b])
-            deeper = "tag contact:<other>:<max depth in metres>"
+            units = "metres" if self.unit == 1.0 else "Blender units"  # a tag's depth is read in Blender units
+            deeper = f"tag contact:<other>:<max depth in {units}>"
             if group is not None and (exempt is None or _allowance(ga, gb, group[1]) > _allowance(ga, gb, exempt[1])):
                 exempt = group[:2]  # the assembly's depth, when it is the deeper allowance
-                deeper = f"raise the assembly's depth on its members (assembly:{self.assemblies[a][0]}:<max depth m>)"
+                m = "m" if self.unit == 1.0 else "in Blender units"
+                deeper = f"raise the assembly's depth on its members (assembly:{self.assemblies[a][0]}:<max depth {m}>)"
             limit = None if exempt is None else _allowance(ga, gb, exempt[1])
             step = None if exempt is not None else self.zfight_step(np.maximum(ga.lo, gb.lo), np.minimum(ga.hi, gb.hi))
             rule = ("strict", step) if exempt is None else ("contact", exempt[1])  # not the allowance: it jitters
@@ -1101,7 +1119,7 @@ class _Run:
                 for kind in sorted(res.kinds):
                     self.hit(a, b, kind, frame, res)
             elif res.depth > limit:
-                self.hit(a, b, "deep", frame, res, f"the {exempt[0]} allows ({metres(limit)})", deeper)
+                self.hit(a, b, "deep", frame, res, f"the {exempt[0]} allows ({length(limit, self.unit)})", deeper)
 
     def zfight_step(self, lo: np.ndarray, hi: np.ndarray) -> int:
         """The z-fight tolerance where the box [lo, hi] is seen by the scene camera now, as a half-octave step
@@ -1138,21 +1156,22 @@ class _Run:
                 at = ""
                 if res.zfight_at is not None:
                     point, gap = res.zfight_at
-                    apart = "flush" if gap < 1e-7 else f"{gap * 1000:.2g} mm apart"
+                    apart = "flush" if gap < 1e-7 else f"{gap * self.unit * 1000:.2g} mm apart"
                     when = "" if static else f", frame {first}"
                     at = f", for one at {_point(point)} ({apart}{when})"
                 where = "in every frame" if static else f"in shot {shot.id!r}, {_spans(sorted(frames))}"
                 self.add("overlap", "error", a, None if static else first, f"z-fighting: {a!r} ({self.size(a)}) and "
-                         f"{b!r} ({self.size(b)}) have coplanar overlapping faces {where}{at}. Move one face 0.5 to "
-                         "1 mm in (or out), or delete the duplicate face", key=key, pair=pair, kind=kind)  # fmt: skip
+                         f"{b!r} ({self.size(b)}) have coplanar overlapping faces {where}{at}. Move one face "
+                         f"{0.5 * self.unit:g} to {self.unit:g} mm in (or out), or delete the duplicate face",
+                         key=key, pair=pair, kind=kind)  # fmt: skip
                 continue
             deepest = max(frames, key=lambda f: (frames[f].depth, -f))
             res = frames[deepest]
-            how = f"{res.inner!r} is {metres(res.depth)} inside {res.outer!r}" if res.depth > 0 else ""
+            how = f"{res.inner!r} is {length(res.depth, self.unit)} inside {res.outer!r}" if res.depth > 0 else ""
             if res.depth > 0 and res.outer_open:
                 how = (f"{res.inner!r} reaches into {res.outer!r}, whose mesh is not closed ({res.outer_open} open "
                        "edges), so how deep cannot be measured. Close it, or keep its open parts as their own object")
-            depth = 0.0 if res.outer_open else float(res.depth)  # an open outer mesh: how deep is not measured
+            depth = 0.0 if res.outer_open else float(res.depth) * self.unit  # metres; open outer mesh: not measured
             at = f" (deepest at frame {deepest})" if res.depth > 0 and len(frames) > 1 else ""
             where = "in every frame" if static else f"in shot {shot.id!r}, {_spans(sorted(frames))}{at}"
             if kind == "penetrate":
@@ -1172,7 +1191,7 @@ class _Run:
     def size(self, name: str) -> str:
         """The object's size (its local box times its scale), such as "6.4 x 6.4 x 1.2 mm"."""
         obj = self.scene.objects.get(name)
-        return "?" if obj is None else _dims(tuple(obj.dimensions))
+        return "?" if obj is None else _dims(tuple(v * self.unit for v in obj.dimensions))
 
     def hard_rules(self, short, rules):
         """Names in the scene with words a hard rule may forbid (a "Worker" object, a "Skin" material under no
@@ -1280,7 +1299,9 @@ class _Run:
             self.add("floating", "error", name, frame, "grounded object has nothing below it", key=(name,))
         elif abs(best[0]) > GROUND_TOL:
             how = "floats" if best[0] > 0 else "sinks"
-            self.add("floating", "error", name, frame, f"grounded object {how} {abs(best[0]) * 1000:.1f} mm "
+            mm = abs(best[0]) * self.unit * 1000
+            shown = f"{mm:.1f}" if self.unit == 1.0 or mm >= 0.1 else f"{mm:.2g}"
+            self.add("floating", "error", name, frame, f"grounded object {how} {shown} mm "
                      f"{'above' if best[0] > 0 else 'into'} {best[1]!r}", key=(name,))  # fmt: skip
 
     def pops(self, shot, positions, sizes):
@@ -1288,7 +1309,8 @@ class _Run:
             if name in self.overlay or name in self.set_objs or name in self.fast:  # a glow or guide may snap into
                 continue  # place; scenery; a part tagged fast really moves that quickly
             for frame, d, limit in find_pops(track, sizes.get(name, 0.0), judged=(shot.f0, shot.f1)):
-                self.add("pops", "error", name, frame, f"jumps {d:.3f} m in one frame (limit {limit:.3f} m from the "
+                jump, most = in_scene(d, self.unit, ".3f"), in_scene(limit, self.unit, ".3f")
+                self.add("pops", "error", name, frame, f"jumps {jump} in one frame (limit {most} from the "
                          f"moves around it) in shot {shot.id!r}; if the real motion is this quick (a flick, a snap), "
                          "tag it 'fast'", key=(name, frame))  # fmt: skip
 
@@ -1334,6 +1356,11 @@ def _creases(mesh, lo: float, hi: float) -> int:
     j2 = np.where(same, jump(nxt[a], nxt[b]), jump(nxt[a], b))
     crease = np.maximum(j1, j2) > np.maximum(CREASE_DEG, CREASE_FRACTION * np.degrees(angle))
     return int(np.count_nonzero((angle >= lo) & (angle < hi) & crease))
+
+
+def _unit_scale(scene) -> float:
+    """Metres per Blender unit (scene.unit_settings.scale_length, without its single-precision noise)."""
+    return float(f"{scene.unit_settings.scale_length:.6g}") or 1.0
 
 
 def _view_layer(scene):
@@ -2050,15 +2077,24 @@ def _overlap_2d(s: np.ndarray, t: np.ndarray, n: np.ndarray, eps: float = 1e-6) 
     return overlap
 
 
-def _coplanar_faces(tris: np.ndarray, poly: np.ndarray, tol: float = COPLANAR_TOL) -> list[tuple]:
+def _coplanar_faces(tris: np.ndarray, poly: np.ndarray, tol: float = COPLANAR_TOL,
+                    partial: list | None = None) -> list[tuple]:
     """Pairs of triangles from different polygons of one mesh that face the same way (normals within 1 degree), lie
     within tol of each other's plane and overlap by more than a sliver (a strip wider than tol): [(a, b, area,
     centre)]. Faces are bucketed by plane (normal and offset), then by a grid in the plane, so a big mesh costs
-    about as much as its faces that share a plane with another face."""
+    about as much as its faces that share a plane with another face. Thousands of long thin faces in one plane still
+    cost the square of their number, so a mesh over PLANE_MAX_TRIS triangles or PLANE_MAX_TESTS pairs is only
+    partly tested, and why is appended to `partial`."""
     n, valid = _unit_normals(tris)
     ids = np.nonzero(valid)[0]
     if len(ids) < 2:
         return []
+    why = [] if partial is None else partial
+    if len(ids) > PLANE_MAX_TRIS:
+        big = tris[ids]
+        size = np.linalg.norm(np.cross(big[:, 1] - big[:, 0], big[:, 2] - big[:, 0]), axis=1)
+        why.append(f"only the {PLANE_MAX_TRIS} largest of its {len(ids)} triangles")
+        ids = np.sort(ids[np.argsort(-size, kind="stable")[:PLANE_MAX_TRIS]])
     reach = float(np.linalg.norm(tris.reshape(-1, 3), axis=1).max())
     d_margin = 2 * tol + math.sin(math.radians(1.0)) * reach  # offsets of one plane's faces differ by up to this
     feat = np.column_stack([n[ids], np.einsum("kj,kj->k", n[ids], tris[ids, 0])])
@@ -2078,22 +2114,15 @@ def _coplanar_faces(tris: np.ndarray, poly: np.ndarray, tol: float = COPLANAR_TO
     if not keep.any():
         return []
     tri = ids[row_tri[keep]]
-    pairs = _plane_group_pairs(_group_ids(gid[keep][:, None]), tris[tri], n[tri], poly[tri], tol)
-    if not len(pairs):
-        return []
-    a, b = tri[pairs[:, 0]], tri[pairs[:, 1]]
-    code = np.unique(np.minimum(a, b) * len(tris) + np.maximum(a, b))
-    ab = np.column_stack([code // len(tris), code % len(tris)])
-    s, t, ns, nt = tris[ab[:, 0]], tris[ab[:, 1]], n[ab[:, 0]], n[ab[:, 1]]
-    same = np.einsum("kj,kj->k", ns, nt) > COPLANAR_COS
-    near = (np.abs(np.einsum("kvj,kj->kv", s - t[:, :1, :], nt)).max(1) < tol) & (
-        np.abs(np.einsum("kvj,kj->kv", t - s[:, :1, :], ns)).max(1) < tol
-    )
-    keep = same & near
-    if keep.any():
-        keep[keep] = _overlap_2d(s[keep], t[keep], nt[keep], 1e-12 * max(1.0, reach))
+    normals = np.zeros((len(tris), 3))
+    normals[ids] = n[ids]
+    ab, complete = _plane_group_pairs(_group_ids(gid[keep][:, None]), tri, tris, normals, poly, tol,
+                                      1e-12 * max(1.0, reach))  # fmt: skip
+    if not complete:
+        why.append(f"only {PLANE_MAX_TESTS} of its pairs of faces on a shared plane")
+    s, t, nt = tris[ab[:, 0]], tris[ab[:, 1]], normals[ab[:, 1]]
     out = []
-    for k in np.nonzero(keep)[0][:PLANE_MAX_PAIRS].tolist():
+    for k in range(len(ab)):
         nb = nt[k]
         u = np.cross(nb, (1.0, 0.0, 0.0) if abs(nb[0]) < 0.9 else (0.0, 1.0, 0.0))
         u /= np.linalg.norm(u)
@@ -2118,62 +2147,97 @@ def _group_ids(cols: np.ndarray) -> np.ndarray:
     return out
 
 
-def _plane_group_pairs(gid: np.ndarray, tris: np.ndarray, n: np.ndarray, poly: np.ndarray, tol: float) -> np.ndarray:
-    """Pairs of rows in the same plane group, from different polygons, whose boxes in the plane (projected along the
-    axis the group's normal leans on most) overlap by more than tol both ways: (k, 2) row indices. An overlap wider
-    than tol needs that, so faces of one flat surface that only share edges are dropped here, cheaply. Candidates
-    come from a grid in the plane; a face covering many cells is tested against its whole group instead."""
+def _plane_group_pairs(gid: np.ndarray, tri: np.ndarray, tris: np.ndarray, normals: np.ndarray, poly: np.ndarray,
+                       tol: float, eps: float) -> tuple[np.ndarray, bool]:  # fmt: skip
+    """The pairs of triangles that z-fight, among rows in the same plane group (`gid`; row i is triangle tri[i] of
+    `tris`, and a triangle may be in several groups): different polygons, normals within 1 degree, each within tol of
+    the other's plane, overlapping with positive area. Returns ((k, 2) triangle indices, lower first, sorted, at most
+    PLANE_MAX_PAIRS of them; False when PLANE_MAX_TESTS ran out before every candidate pair was compared). Candidates
+    are rows whose boxes in the plane (projected along the axis the group's normal leans on most) overlap by more
+    than tol both ways. They come from grids in the plane: each face sits at the level whose cells it covers at most
+    PLANE_BIG_CELLS of, and meets the faces of its own and finer levels there, each pair in one cell only."""
+    n = normals[tri]
     gn = np.zeros((int(gid.max()) + 1, 3))
     np.add.at(gn, gid, n)
     ax = np.argmax(np.abs(gn), axis=1)[gid]
-    flat = np.stack([np.take_along_axis(tris, ((ax + k) % 3)[:, None, None].repeat(3, 1), axis=2)[:, :, 0]
-                     for k in (1, 2)], axis=2)  # (rows, 3, 2): the two other coordinates  # fmt: skip
+    flat = np.stack([tris[tri[:, None], np.arange(3), ((ax + k) % 3)[:, None]] for k in (1, 2)],
+                    axis=2)  # (rows, 3, 2): the two other coordinates  # fmt: skip
     lo, hi = flat.min(1), flat.max(1)
     cell = max(float(np.median((hi - lo).max(1))), 1e-6)
-    c0, c1 = np.floor(lo / cell).astype(np.int64), np.floor(hi / cell).astype(np.int64)
-    w = c1 - c0 + 1
-    nc = w[:, 0] * w[:, 1]
-    big = nc > PLANE_BIG_CELLS
-    out = []
+    level = np.zeros(len(tri), np.int64)  # the grid a row belongs to: cells 8 times wider per level
+    over = np.arange(len(tri))
+    while len(over):
+        width = cell * 8.0 ** (int(level[over[0]]))
+        cells = np.floor(hi[over] / width) - np.floor(lo[over] / width) + 1
+        over = over[cells[:, 0] * cells[:, 1] > PLANE_BIG_CELLS]
+        level[over] += 1
+    found: list[np.ndarray] = []
+    held = 0
+    left, complete = PLANE_MAX_TESTS, True
 
     def keep(a, b):
-        ok = (poly[a] != poly[b]) & (np.einsum("kj,kj->k", n[a], n[b]) > COPLANAR_COS)
-        ok &= np.all(np.minimum(hi[a], hi[b]) - np.maximum(lo[a], lo[b]) > tol, axis=1)
-        if ok.any():
-            out.append(np.column_stack([a[ok], b[ok]]))
+        nonlocal held
+        ok = (poly[tri[a]] != poly[tri[b]]) & np.all(np.minimum(hi[a], hi[b]) - np.maximum(lo[a], lo[b]) > tol, axis=1)
+        a, b = a[ok], b[ok]
+        ok = np.einsum("kj,kj->k", n[a], n[b]) > COPLANAR_COS
+        ta, tb = tri[a[ok]], tri[b[ok]]
+        ta, tb = np.minimum(ta, tb), np.maximum(ta, tb)
+        s, t = tris[ta], tris[tb]
+        near = (np.abs(np.einsum("kvj,kj->kv", s - t[:, :1, :], normals[tb])).max(1) < tol) & (
+            np.abs(np.einsum("kvj,kj->kv", t - s[:, :1, :], normals[ta])).max(1) < tol
+        )
+        if near.any():
+            near[near] = _overlap_2d(s[near], t[near], normals[tb[near]], eps)
+        if near.any():
+            found.append(ta[near] * len(tris) + tb[near])
+            held += len(found[-1])
+            if held > PLANE_CHUNK:  # many real overlaps: only the first PLANE_MAX_PAIRS are ever measured
+                found[:] = [np.unique(np.concatenate(found))[:PLANE_MAX_PAIRS]]
+                held = len(found[0])
 
-    small = np.nonzero(~big)[0]
-    if len(small):
-        rep = np.repeat(small, nc[small])
-        local = np.arange(len(rep)) - np.repeat(np.cumsum(nc[small]) - nc[small], nc[small])
-        cid = _group_ids(np.column_stack([gid[rep], c0[rep, 0] + local % w[rep, 0], c0[rep, 1] + local // w[rep, 0]]))
-        order = np.argsort(cid, kind="stable")
-        cid, rep = cid[order], rep[order]
+    for top in np.unique(level).tolist():
+        width = cell * 8.0**top
+        has = np.zeros(len(gn), dtype=bool)
+        has[gid[level == top]] = True
+        members = np.nonzero((level <= top) & has[gid])[0]
+        c0 = np.floor(lo[members] / width).astype(np.int64)
+        w = np.floor(hi[members] / width).astype(np.int64) - c0 + 1
+        nc = w[:, 0] * w[:, 1]
+        of = np.repeat(np.arange(len(members)), nc)
+        local = np.arange(len(of)) - np.repeat(np.cumsum(nc) - nc, nc)
+        cx, cy = c0[of, 0] + local % w[of, 0], c0[of, 1] + local // w[of, 0]
+        rep = members[of]
+        cid = _group_ids(np.column_stack([gid[rep], cx, cy]))
+        own = level[rep] == top
         counts = np.bincount(cid)
-        later = (np.cumsum(counts) - 1)[cid] - np.arange(len(cid))  # entries after this one in its cell
+        # only cells holding a face of this level, the emptiest first; in a cell this level's faces come first
+        use = np.nonzero((np.bincount(cid, weights=own) > 0)[cid])[0]
+        if not len(use):
+            continue
+        use = use[np.lexsort((~own[use], cid[use], counts[cid[use]]))]
+        cid, rep, cx, cy, own = cid[use], rep[use], cx[use], cy[use], own[use]
+        new = np.ones(len(cid), dtype=bool)
+        new[1:] = cid[1:] != cid[:-1]
+        begin = np.nonzero(new)[0][np.cumsum(new) - 1]
+        later = np.where(own, begin + counts[cid] - 1 - np.arange(len(cid)), 0)  # partners: every entry after it
         ends = np.cumsum(later)
+        last = int(np.searchsorted(ends, left, side="right"))  # as far as the budget lasts
+        complete &= last == len(cid)
+        left -= int(ends[last - 1]) if last else 0
         cut = 0
-        while cut < len(cid):  # every pair of entries in one cell, a few million pairs at a time
-            stop = max(int(np.searchsorted(ends, (ends[cut - 1] if cut else 0) + 2_000_000)), cut + 1)
-            pos = np.arange(cut, min(stop, len(cid)))
+        while cut < last:  # PLANE_CHUNK pairs at a time
+            stop = max(int(np.searchsorted(ends, (ends[cut - 1] if cut else 0) + PLANE_CHUNK)), cut + 1)
+            pos = np.arange(cut, min(stop, last))
             k = later[pos]
             first = np.repeat(pos, k)
             offset = np.arange(len(first)) - np.repeat(np.cumsum(k) - k, k) + 1
-            keep(rep[first], rep[first + offset])
+            a, b = rep[first], rep[first + offset]
+            here = (cx[first] == np.floor(np.maximum(lo[a, 0], lo[b, 0]) / width)) & (
+                cy[first] == np.floor(np.maximum(lo[a, 1], lo[b, 1]) / width))
+            keep(a[here], b[here])  # a pair sharing several cells is compared in the first of them only
             cut = stop
-    by_group = np.argsort(gid, kind="stable")
-    starts = np.searchsorted(gid[by_group], np.arange(len(gn) + 1))
-    big = np.nonzero(big)[0]
-    sizes = np.diff(starts)[gid[big]]
-    ends = np.cumsum(sizes)
-    cut = 0
-    while cut < len(big):  # each big face against every face of its group, a few million pairs at a time
-        stop = max(int(np.searchsorted(ends, (ends[cut - 1] if cut else 0) + 2_000_000)), cut + 1)
-        rows, k = big[cut:stop], sizes[cut:stop]
-        local = np.arange(int(k.sum())) - np.repeat(np.cumsum(k) - k, k)
-        keep(np.repeat(rows, k), by_group[np.repeat(starts[gid[rows]], k) + local])
-        cut = stop
-    return np.concatenate(out) if out else np.empty((0, 2), np.int64)
+    codes = np.unique(np.concatenate(found))[:PLANE_MAX_PAIRS] if found else np.empty(0, np.int64)
+    return np.column_stack([codes // len(tris), codes % len(tris)]), complete
 
 
 def _clip_convex(subject: list, clip: list) -> list:
@@ -2266,19 +2330,21 @@ def _shells(bm) -> list[_Shell]:
         if start in seen:
             continue
         seen.add(start)
-        stack, volume, faces = [start], 0.0, []
+        stack, faces = [start], []
         while stack:
             face = stack.pop()
             faces.append([tuple(v.co) for v in face.verts])
-            v0 = face.verts[0].co
-            for i in range(1, len(face.verts) - 1):  # fan of tetrahedra from the origin
-                volume += v0.dot(face.verts[i].co.cross(face.verts[i + 1].co)) / 6.0
             for edge in face.edges:
                 for other in edge.link_faces:
                     if other not in seen:
                         seen.add(other)
                         stack.append(other)
-        pts = np.array([p for f in faces for p in f])
+        pts = np.array([p for f in faces for p in f], dtype=np.float64)
+        # A fan of tetrahedra from the shell's own first vertex, in double precision: from the mesh origin, a small
+        # part far away loses its volume to rounding and can read with the wrong sign.
+        fan = np.array([(f[0], f[i], f[i + 1]) for f in faces for i in range(1, len(f) - 1)], dtype=np.float64)
+        fan -= pts[0]
+        volume = float(np.einsum("ij,ij->", fan[:, 0], np.cross(fan[:, 1], fan[:, 2]))) / 6.0
         shells.append(_Shell(volume, faces, pts.min(0), pts.max(0)))
     return shells
 

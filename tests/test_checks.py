@@ -102,5 +102,8 @@ def test_checks_in_blender(blender_run):
         "test_a_callout_object_not_rendered_at_its_cue_is_an_error",
         "test_a_callout_object_scaled_to_nothing_at_its_cue_is_an_error",
         "test_callout_cues_are_read_from_the_file_beside_the_blend",
+        "test_a_small_part_far_from_the_origin_is_not_inside_out",
+        "test_lengths_in_messages_follow_the_unit_scale",
+        "test_a_mesh_with_too_many_face_pairs_is_partly_tested_and_says_so",
     ):
         assert f"PASS {name}" in result.stdout
