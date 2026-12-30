@@ -320,3 +320,32 @@ def test_sound_settings_default_validate_and_off_switch(bsa_home):
     assert settings.room_db(off) is None and settings.room_db(settings.load_settings()) is None
     assert settings.reverb_on({"sound": {"reverb": "maybe"}}) is True  # unusable values fall back to the defaults
     assert settings.room_db({"sound": {"room_db": 5}}) == -50.0
+
+
+def test_sound_balance_settings_default_check_and_fall_back(bsa_home):
+    from bsa.audio import mix
+
+    s = settings.load_settings()
+    assert (settings.effects_db(s), settings.duck_db(s), settings.room_clip(s)) == (-23.0, -10.0, None)
+    assert (mix.BED_DBFS, mix.DUCK_DB) == (settings.DEFAULTS["sound"]["effects_db"],
+                                           settings.DEFAULTS["sound"]["duck_db"])  # fmt: skip
+    assert settings.check_value("sound.effects_db", "-20") == -20.0
+    assert settings.check_value("sound.duck_db", 0) == 0.0
+    assert settings.check_value("sound.room_clip", " workshop ") == "workshop"
+    for empty in (None, "", "null", "None"):
+        assert settings.check_value("sound.room_clip", empty) is None
+    for key, bad in [("effects_db", -51), ("effects_db", -14), ("effects_db", None), ("effects_db", "loud"),
+                     ("effects_db", True), ("duck_db", -31), ("duck_db", 1), ("duck_db", None),
+                     ("room_clip", 5), ("room_clip", True), ("room_clip", ["a"])]:  # fmt: skip
+        with pytest.raises(ValueError, match=f"sound.{key}"):
+            settings.check_value(f"sound.{key}", bad)
+    with pytest.raises(ValueError, match="sound must be an object"):
+        settings.check_value("sound", {"loud": 1})
+    # hand edits: the default is used, and said once, never a crash
+    bad = {"sound": {"effects_db": "x", "duck_db": 9, "room_clip": 3}}
+    assert (settings.effects_db(bad), settings.duck_db(bad), settings.room_clip(bad)) == (-23.0, -10.0, None)
+    assert [p.split()[0] for p in settings.sound_problems(bad)] == ["sound.effects_db", "sound.duck_db",
+                                                                   "sound.room_clip"]  # fmt: skip
+    assert settings.sound_problems(s) == [] and settings.sound_problems({"sound": {"room_db": -40}}) == []
+    assert settings.sound_problems({"sound": None}) == [] and settings.effects_db({"sound": None}) == -23.0
+    assert settings.sound_stamp({}) == {"effects_db": -23.0, "duck_db": -10.0, "room_clip": None}

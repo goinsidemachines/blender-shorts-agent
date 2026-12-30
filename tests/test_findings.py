@@ -1,4 +1,14 @@
-from bsa.findings import cap_pairs, family, family_lines, not_listed, overlap_families, pair_of, progress_line
+from bsa.findings import (
+    cap_pairs,
+    family,
+    family_lines,
+    in_scene,
+    length,
+    not_listed,
+    overlap_families,
+    pair_of,
+    progress_line,
+)
 from bsa.image_checks import Finding
 
 
@@ -99,3 +109,8 @@ def test_progress_line():
     assert progress_line("s04", 5, 12, 2) == "checking s04 (5 of 12), 2 errors so far"
     assert progress_line("s04", 5, 12, 1).endswith("1 error so far")
     assert progress_line("s04", 5, 12, 0).endswith("0 errors so far")
+
+
+def test_lengths_follow_the_scenes_unit_scale():
+    assert length(0.05, 0.01) == "0.5 mm" and length(3, 0.01) == "3 cm" and length(0.0006) == "1 mm"
+    assert in_scene(0.012, 1.0, ".3f") == "0.012 m" and in_scene(0.012, 0.01, ".3f") == "0.12 mm"

@@ -15,6 +15,14 @@ one page in your browser; between approvals it runs on its own, and it checks it
 
 <table>
 <tr>
+<td align="center" width="33%"><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-pressure-cooker.mp4"><img src="https://raw.githubusercontent.com/goinsidemachines/blender-shorts-agent/media/demo-pressure-cooker.gif" width="200" alt="Why a pressure cooker hisses short"></a><br><b>A pressure cooker</b><br>New in 0.9.0: worn metal, steam, dust<br><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-pressure-cooker.mp4">Watch</a></td>
+<td align="center" width="33%"><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-roof-tiles.mp4"><img src="https://raw.githubusercontent.com/goinsidemachines/blender-shorts-agent/media/demo-roof-tiles.gif" width="200" alt="How roof tiles keep rain out short"></a><br><b>Roof tiles</b><br>New in 0.9.0: rain, worn clay tiles<br><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-roof-tiles.mp4">Watch</a></td>
+<td align="center" width="33%"><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-door-hinge.mp4"><img src="https://raw.githubusercontent.com/goinsidemachines/blender-shorts-agent/media/demo-door-hinge.gif" width="200" alt="Why a door hinge squeaks short"></a><br><b>A squeaky hinge</b><br>New in 0.9.0: worn metal, dust in light<br><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-door-hinge.mp4">Watch</a></td>
+</tr>
+</table>
+
+<table>
+<tr>
 <td align="center" width="33%"><a href="https://www.youtube.com/shorts/83NjKyYNS5c"><img src="https://raw.githubusercontent.com/goinsidemachines/blender-shorts-agent/media/demo-bolt-cutters.gif" width="200" alt="Why small hands can cut a steel lock short"></a><br><b>Bolt cutters</b><br><a href="https://www.youtube.com/shorts/83NjKyYNS5c">Watch</a> · <a href="https://goinsidemachines.com/everyday/bolt-cutters/">Read</a></td>
 <td align="center" width="33%"><a href="https://www.youtube.com/shorts/8J5cl5dGP3E"><img src="https://raw.githubusercontent.com/goinsidemachines/blender-shorts-agent/media/demo-spinning-top.gif" width="200" alt="Why a spinning top doesn't fall short"></a><br><b>A spinning top</b><br><a href="https://www.youtube.com/shorts/8J5cl5dGP3E">Watch</a> · <a href="https://goinsidemachines.com/everyday/spinning-top/">Read</a></td>
 <td align="center" width="33%"><a href="https://www.youtube.com/shorts/dLJHlfaAmX4"><img src="https://raw.githubusercontent.com/goinsidemachines/blender-shorts-agent/media/demo-archimedes-screw.gif" width="200" alt="How a screw lifts water uphill short"></a><br><b>Archimedes' screw</b><br><a href="https://www.youtube.com/shorts/dLJHlfaAmX4">Watch</a> · <a href="https://goinsidemachines.com/everyday/archimedes-screw/">Read</a></td>
@@ -47,87 +55,22 @@ captions, sound and edit. Click one to watch it with sound.</sub>
 - **A real Blender project** you can open: `blend/short.blend`, built by a `build.py` you can read and change.
 - **Checks you can trust**: the scene, the motion and every rendered frame are checked before you see anything.
 
-## What's new in 0.8.0
+## What's new in 0.9.0
 
-Callouts: the picture catches up with the narration.
+More realistic pictures. Every new look is optional, and works in both EEVEE and Cycles.
 
-- **Name a part, see it light up.** A shot's `callouts` tie a label to a spoken word. When the narrator says it, a
-  label pops in near the part with an arrow, and the part glows in the render. The part's own look is never changed.
-- **One culprit, marked.** `"culprit": true` gives the part a thicker arrow and a pulsing glow (use it once a short).
-- **Checked like everything else.** `validate` refuses a word that is not in the narration, and the checks flag a part
-  that is hidden at its cue, off screen, or a label that lands on a caption.
+- **Worn materials**: one number from 0 (clean) to 1 adds uneven gloss, fine scratches, dust on top faces, and stains
+  that start where you say, such as a rivet or a vent.
+- **Dust, steam and rain**: motes drifting in a light beam, steam that starts and stops at a nozzle, and rain that lands
+  and splashes on your model. The same frame always renders the same, alone or in a run.
+- **Clear explainer preset** (`clear-explainer`): short caption cards, more air between lines, and gentle warnings about
+  pace, length, long words and labels that vanish too soon.
+- **Sound under the voice**: set how loud the effects are (`sound.effects_db`) and how far they drop while the narrator
+  speaks (`sound.duck_db`), and pick the room sound (`sound.room_clip`).
+- **Fixed: a smeared frame at some cuts.** With motion blur on, the frame beside a cut could show both shots when they
+  shared a scene. Frames you rendered earlier are not redone by themselves: render those shots again.
 
-```json
-"callouts": [{"text": "Slip blind", "near": "Valve body", "on": "slip-blind", "culprit": true}]
-```
-
-## What's new in 0.7.2
-
-A small fix release.
-
-- **Final edit never keeps an old loudness**: `CLI mix` now stamps `audio/mix.json` with the master settings and the
-  master's version, and the final edit re-makes the mix itself (and says "remixed: ...") when they have changed,
-  so a short mixed before an upgrade or a settings change no longer ships at the old level.
-
-## What's new in 0.7.1
-
-A small fix release.
-
-- **Post title check**: a question title that ends with an emoji or hashtags (`Why does X? 🎧 #shorts`) is no longer
-  flagged as "not a question".
-- **Animated geometry-nodes values**: keys on a modifier's own inputs showed only frame 1 in renders on Blender 5.3.
-  New `bsa.blender.controls` keys values on a control Empty instead, with negative values kept, and the build
-  chapter explains it.
-- **Loudness master**: a dense, peaky mix now reaches its loudness target under the true-peak ceiling (it measures
-  after the limiter and makes up the level) instead of landing about half an LU short.
-- **Target report**: the "last line echoes the hook" row names the shared words when it passes.
-
-## What's new in 0.7.0
-
-Your style, written down once. Everything below is off or unchanged until you set it, so existing shorts look and
-sound exactly as before.
-
-- **Style presets**: keep your pacing, caption size, loop and loudness as a named preset in your settings
-  (`preset save NAME --from SHORT`), pick one as your default, or choose one per short. Two ship with the plugin:
-  `explainer` (the classic pace) and `fast-loop` (tight gaps, 1–3 word captions, loop ending).
-- **Pacing you control**: the gaps between lines, the lead-in and tail, the end-card hold and the size of caption cards
-  are settings now (`timing.*`, `captions.*`), in every process, background renders included.
-- **Loop endings**: `loop: true` drops the end and closing cards, blends the sound across the loop point, and a new
-  check tells you which object or camera move doesn't come back to frame 1. Builder helpers make whole turns and
-  smooth joins easy.
-- **Loudness master**: the final mix is brought to a target level (−14 LUFS, −1 dBTP by default; set your own), and the
-  finished video is measured again so you know it landed.
-- **Targets (optional)**: set the pace, longest pause, how many numbers you say, the most cuts, the length, when the
-  payoff lands, a hook that pays off at the end, or motion in the very first frame. Each one is a warning with the
-  measured value next to your target, on the review page and with `check-targets`.
-- **Captions without a box**: `brand.caption.style outline` draws bold white text with a dark outline and soft shadow,
-  and a `*word*` in a line is drawn in your highlight colour.
-
-## What's new in 0.6.1
-
-- **Windows**: the full test suite now passes on Windows 11 with Blender 5.3.
-- **No needless re-renders**: a scene's fingerprint no longer changes after the file is reloaded in the background,
-  so cached results are kept when nothing in the scene changed.
-
-## What's new in 0.6.0
-
-Every fix in 0.6.0 comes from a real short, and every output now gets a check of its own, so the same kind of
-bug can't ship silently again.
-
-- **[Nothing ships broken](#checks-that-catch-what-youd-miss)**: an end card that came out black, a thumbnail title
-  you couldn't see, a kicker covering a three-line title, a line cut at the wrong word. Each is now caught on the
-  output itself.
-- **[Safe on your machine](#7-render)**: a memory guard stops a runaway Blender before it takes the PC down, long
-  renders run in chunks in fresh Blenders, and a quick scan after the build warns about heavy scenes before any
-  render.
-- **[Picks up where it stopped](#7-render)**: an interrupted check or render resumes from what it finished, and the
-  live status says what really happened.
-- **[Release files in one place](#8-final)**: a delivery folder with the final video and thumbnails, a command of
-  your own run after every final, and a hand-edited post pack that is never overwritten.
-- **[A professional sound mix](#sound-voice-and-look)**: levelled effects, soft room tone, a short room reverb,
-  ducking under the voice and smooth crossfades at cuts.
-- **Fewer false alarms**: fades count as entrances, and machine words (brake drum, levelling foot, spider gear) no
-  longer trip your hard rules.
+Older versions: see the [release notes](https://github.com/goinsidemachines/blender-shorts-agent/releases).
 
 ## How it works
 
@@ -308,6 +251,8 @@ Add a hard rule: no humans, no people, body parts, faces, silhouettes or stick f
 - **A voice check for any voice**, your own tool included: `CLI voice use-local` points the plugin at a speech
   recogniser you already have, with nothing downloaded.
 - **Captions** timed to the narration, kept clear of the platform's buttons, and checked for missing glyphs.
+- **Callouts**: tie a label to a spoken word (`callouts` in a shot). When the narrator says it, the label pops in near
+  the part with an arrow, and the part glows.
 - **Your brand or a fresh look per short**: your colours, fonts, handle and end card, or a new style chosen on the
   story page.
 - **A closing card**: set your website (and, if you like, your own 1080x1920 image and a line for the narrator) and
@@ -356,7 +301,8 @@ Every camera style is your choice, short by short:
   closing and voice. Only the subject, story and facts are new, and the page shows exactly what was copied.
 - **Your style as a preset**: `preset save NAME --from SHORT` keeps a short's pacing, captions, loop, loudness and
   targets under a name; `settings set style_preset NAME` makes it the default, and `preset show NAME` lists every
-  value and where it came from. Any short can still override a single key.
+  value and where it came from. Any short can still override a single key. Three presets ship with
+  it: `explainer`, `fast-loop` and `clear-explainer`.
 - **Paragraph takes**: the voice speaks a paragraph at a time and the plugin cuts it back into lines, so lines flow
   instead of starting cold. A lead-in gives every line the same breath before its first word.
 - **Your voice engine's own settings** (`narrator.params`) for the local voices.
@@ -417,7 +363,7 @@ hand whenever a [new release](https://github.com/goinsidemachines/blender-shorts
 /plugin update blender-shorts-agent@blender-shorts-agent
 ```
 
-After updating to 0.6.0 with a local voice, run `CLI voice install <voice>` once so the voice runner picks up its
+After updating from a version before 0.6.0 with a local voice, run `CLI voice install <voice>` once so the voice runner picks up its
 fixes.
 
 **Script mode or MCP mode.** By default the plugin drives Blender in the background from the command line. If you

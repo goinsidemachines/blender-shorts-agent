@@ -63,6 +63,21 @@ def metres(d: float) -> str:
     return f"{d * 1000:.0f} mm"
 
 
+def length(d: float, unit: float = 1.0) -> str:
+    """`metres` of `d` Blender units in a scene of `unit` metres per unit. A real length under 1 cm in a scaled scene
+    keeps two figures ("0.5 mm"), where `metres` would round it away."""
+    if unit == 1.0:
+        return metres(d)
+    real = d * unit
+    return metres(real) if real >= 0.01 else f"{real * 1000:.2g} mm"
+
+
+def in_scene(d: float, unit: float, spec: str) -> str:
+    """`d` Blender units as a real length in a scene of `unit` metres per unit: "{d} m" formatted with `spec` in a
+    metre scene, else `length`."""
+    return f"{d:{spec}} m" if unit == 1.0 else length(d, unit)
+
+
 FAMILY = re.compile(
     r"^(?P<stem>.*?\S)(?P<sep>[ ._-]?)(?P<idx>\d+)$|^(?P<lstem>.*?\S)(?P<lsep>[ ._-])(?P<lidx>[A-Za-z])$"
 )

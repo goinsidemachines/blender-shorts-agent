@@ -267,24 +267,60 @@ def prepare(x: np.ndarray, dur_s: float, seed: int = 0, kind: str | None = None,
     return (x / peak if peak else x), float(rng.uniform(-GAIN_JITTER_DB, GAIN_JITTER_DB))
 
 
-def room_clip(library: Library | None, policy: str = "any") -> dict | None:
-    """The cached `room` recording the mix loops under the story (the first by path; designed UI clips are left out
-    under natural-only), or None."""
+def _source_id(name: str) -> str:
+    """`name` as a library asset id: an `assets plan` id (pack:ID, freesound:ID, commons:FILE) or the id itself."""
+    provider, _, rest = name.partition(":")
+    if provider == "pack":
+        return f"sfx-{rest}"
+    if provider == "freesound":
+        return f"sfx-freesound-{rest}"
+    if provider == "commons":
+        from bsa.assets.sounds import _safe  # here: bsa.assets.sounds imports this module
+
+        return f"sfx-commons-{_safe(Path(rest).stem)}"
+    return name
+
+
+def _named(clips: list[dict], name: str) -> dict | None:
+    """The clip `name` means: its cache path, file name (with or without the extension), "<asset>/<file stem>" or
+    source id, tried in that order."""
+    want = str(name).strip().replace("\\", "/").lower()
+    for key in (lambda c: c["path"], lambda c: Path(c["path"]).name, lambda c: Path(c["path"]).stem,
+                lambda c: f"{c.get('asset', '')}/{Path(c['path']).stem}"):  # fmt: skip
+        hit = next((c for c in clips if key(c).lower() == want), None)
+        if hit:
+            return hit
+    asset = _source_id(str(name).strip()).lower()
+    return next((c for c in clips if str(c.get("asset", "")).lower() == asset), None)
+
+
+def room_clip(library: Library | None, policy: str = "any", name: str | None = None) -> dict | None:
+    """The cached `room` recording the mix loops under the story: the one `name` (sound.room_clip) means, else the
+    first by path; designed UI clips are left out under natural-only. None without one."""
     clips = library.clips_for(ROOM_KIND) if library is not None else []
     if policy == "natural-only":
         clips = [c for c in clips if not is_designed(c)]
-    return clips[0] if clips else None
+    if not clips:
+        return None
+    return (_named(clips, name) if name else None) or clips[0]
 
 
-def room_status(library: Library | None, policy: str = "any", room_db: float | None = None) -> dict:
-    """What the mix did about room tone, for its JSON result."""
+def room_status(library: Library | None, policy: str = "any", room_db: float | None = None,
+                name: str | None = None) -> dict:  # fmt: skip
+    """What the mix did about room tone, for its JSON result; a "note" says when the clip `name` could not be used."""
     if room_db is None:
         return {"enabled": False, "used": False, "note": "sound.room_db is off: no room tone floor"}
-    clip = room_clip(library, policy)
+    clip = room_clip(library, policy, name)
     if clip is None:
         return {"enabled": True, "used": False, "level_db": room_db, "note": _ROOM_MISSING}
-    return {"enabled": True, "used": True, "level_db": room_db, "clip": clip["path"], "source": clip.get("source"),
-            "license": clip.get("license")}  # fmt: skip
+    out = {"enabled": True, "used": True, "level_db": room_db, "clip": clip["path"], "source": clip.get("source"),
+           "license": clip.get("license")}  # fmt: skip
+    if name and _named([clip], name) is None:
+        cached = _named(library.clips_for(ROOM_KIND), name)
+        why = ("is from a designed UI pack, which sound_policy natural-only does not use" if cached
+               else "is not a cached room recording")
+        out["note"] = f"sound.room_clip {name!r} {why}: {clip['path']} is used instead"
+    return out
 
 
 _ROOM_MISSING = ("no room tone recording is cached, so the mix has no quiet floor: effects and pauses drop to digital "
@@ -313,7 +349,7 @@ def report(res: list[dict], room: dict | None = None) -> dict:
     if room is not None:
         if room.get("used"):
             recordings[room["clip"]] = {"clip": room["clip"], "source": room["source"], "license": room["license"]}
-        elif room.get("enabled"):
+        if room.get("enabled") and room.get("note"):
             notes.append(room["note"])
     out = {"recorded": sum(r["use"] == "recording" for r in res), "synthesised": sum(r["use"] == "synth" for r in res),
            "skipped": sum(r["use"] == "skipped" for r in res), "clips": list(recordings.values()), "notes": notes,

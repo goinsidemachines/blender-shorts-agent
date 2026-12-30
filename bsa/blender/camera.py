@@ -43,8 +43,8 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from bsa import smoothing, viewer
-from bsa.blender.bake import is_overlay, is_surface
-from bsa.findings import FRAMING_PROP, framing_notes
+from bsa.blender.bake import is_fx, is_overlay, is_surface
+from bsa.findings import FRAMING_PROP, framing_notes, in_scene
 from bsa.image_checks import Finding
 from bsa.layout import H, Rect, W, caption_band, target_area
 
@@ -589,7 +589,7 @@ def follow(cam, target, f0: int, f1: int, mode: str = "track", offset=None, smoo
             cam.keyframe_insert("rotation_axis_angle", frame=f)
         x, y, depth = project(m, pts)
         box = (float(x.min()), float(y.min()), float(x.max()), float(y.max()))
-        msgs = _absurd(cam, what, pts, place, m[:3, 3], box, depth, settled, False)
+        msgs = _absurd(cam, what, pts, place, m[:3, 3], box, depth, settled, False, _unit_scale(scene))
         below = None if above_ground else _under(scene, m[:3, 3], what, pts, skip)
         if below:
             msgs.insert(len(msgs) - (not settled), below)
@@ -674,6 +674,11 @@ def _fit(cam, scene, m: np.ndarray, pts: np.ndarray, area: Rect, center: bool, f
     return m, False
 
 
+def _unit_scale(scene) -> float:
+    """Metres per Blender unit, for the lengths warnings print."""
+    return float(f"{scene.unit_settings.scale_length:.6g}") or 1.0
+
+
 def _where(scene, shot) -> str:
     return f"shot {shot}, scene {scene.name!r}" if shot else f"scene {scene.name!r}"
 
@@ -712,7 +717,7 @@ def _frame(cam, pts, scene, what, area, aim, center, key, above_ground=True, sho
     project, _focal = _projector(cam, scene)
     x, y, depth = project(m, pts)
     box = (float(x.min()), float(y.min()), float(x.max()), float(y.max()))
-    found = _absurd(cam, what, pts, start, m[:3, 3], box, depth, settled, ortho)
+    found = _absurd(cam, what, pts, start, m[:3, 3], box, depth, settled, ortho, _unit_scale(scene))
     below = None if above_ground else _under(scene, m[:3, 3], what, pts, skip)
     if below:
         found.insert(len(found) - (not settled), below)
@@ -762,13 +767,14 @@ def _lift(cam, scene, m, pts, area, center, settled, what, shot, shift=False, sk
 
 def _first_hit(scene, depsgraph, origin: Vector, direction: Vector, skip=frozenset()):
     """(location, normal, object) of the first surface along the ray that can be ground, or None: overlays, open
-    water (tagged "surface") and the objects named in `skip` (the ones being framed) are looked through."""
+    water (tagged "surface"), effects (haze, steam) and the objects named in `skip` (the ones being framed) are looked
+    through."""
     for _ in range(64):
         hit, loc, normal, _index, obj, _m = scene.ray_cast(depsgraph, origin, direction)
         if not hit:
             return None
         src = obj.original if obj is not None else None
-        if src is None or not (is_overlay(src) or is_surface(src) or src.name in skip):
+        if src is None or not (is_overlay(src) or is_surface(src) or is_fx(src) or src.name in skip):
             return loc, normal, obj
         origin = loc + direction * max(1e-4, 1e-6 * abs(loc.z))  # a glow, water or the subject: look through it
     return None
@@ -832,7 +838,8 @@ def _under(scene, pos: np.ndarray, what: str, pts: np.ndarray | None = None, ski
     if ground is None:
         return None
     top, name = ground
-    return (f"frame_objects: the camera ends up under {name!r} (at {_fmt(pos)}, {top - pos[2]:.2f} m below it): it "
+    below = in_scene(top - pos[2], _unit_scale(scene), ".2f")
+    return (f"frame_objects: the camera ends up under {name!r} (at {_fmt(pos)}, {below} below it): it "
             f"sees {what} from under the ground or from inside a solid. Leave above_ground on (it lifts the camera), "
             "start the camera higher than the box's centre, or use center=False")  # fmt: skip
 
@@ -861,17 +868,23 @@ def framing_findings(scene, shot: str | None = None, f0: int | None = None, f1: 
     return out
 
 
-def _absurd(cam, what, pts, start, end, box, depth, settled, ortho) -> list[str]:
+def _absurd(cam, what, pts, start, end, box, depth, settled, ortho, unit: float = 1.0) -> list[str]:
     """Why the framed answer cannot be what was meant (see the module docstring), or []."""
     out = []
     centre = (pts.min(0) + pts.max(0)) / 2
     size = float(np.ptp(pts, axis=0).max())
     moved = float(np.linalg.norm(end - start))
     near = max(size, float(np.linalg.norm(centre - end)))
+
+    def real(d, spec):
+        return in_scene(d, unit, spec)
+
     if moved > FAR_FACTOR * near:
-        out.append(f"frame_objects moved the camera {moved:.2f} m (from {_fmt(start)} to {_fmt(end)}) to frame {what}, "
-                   f"more than {FAR_FACTOR:g} times the box's size or distance ({near:.2f} m): the box (centre "
-                   f"{_fmt(centre)}, {size:.3f} m across) is not where the camera looked. A parent may have moved or "
+        out.append(f"frame_objects moved the camera {real(moved, '.2f')} (from {_fmt(start)} to "
+                   f"{_fmt(end)}) to frame {what}, "
+                   f"more than {FAR_FACTOR:g} times the box's size or distance ({real(near, '.2f')}): the box (centre "
+                   f"{_fmt(centre)}, {real(size, '.3f')} across) is not where the camera looked. A parent may have "
+                   "moved or "
                    "turned the objects; check where they are (or frame a region with frame_box), use aim=True to "
                    "turn the camera to them, and look at the still")  # fmt: skip
     if box[0] < -1 or box[1] < -1 or box[2] > W + 1 or box[3] > H + 1:
@@ -879,11 +892,12 @@ def _absurd(cam, what, pts, start, end, box, depth, settled, ortho) -> list[str]
                    f"{W}x{H}): look at the still")  # fmt: skip
     data = cam.data
     if not ortho and float(depth.min()) < data.clip_start:
-        out.append(f"frame_objects: part of {what} is nearer than the camera's clip start ({data.clip_start:g} m): "
+        out.append(f"frame_objects: part of {what} is nearer than the camera's "
+                   f"clip start ({real(data.clip_start, 'g')}): "
                    "it is cut off or not rendered")  # fmt: skip
     if float(depth.max()) > data.clip_end:
-        out.append(f"frame_objects: part of {what} is past the camera's clip end ({data.clip_end:g} m, the box "
-                   f"reaches {float(depth.max()):.1f} m): it is not rendered. Raise clip_end")  # fmt: skip
+        out.append(f"frame_objects: part of {what} is past the camera's clip end ({real(data.clip_end, 'g')}, the box "
+                   f"reaches {real(float(depth.max()), '.1f')}): it is not rendered. Raise clip_end")  # fmt: skip
     if not settled:
         out.append(f"frame_objects: the fit for {what} did not settle in {ITERATIONS} steps: look at the still")
     return out

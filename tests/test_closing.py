@@ -4,6 +4,7 @@ import string
 import struct
 import wave
 import zlib
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -64,7 +65,7 @@ def test_short_closing_is_validated():
     assert validate(_short(closing=False)) == [] and validate(_short(closing={"seconds": 2})) == []
     assert any("closing" in e for e in validate(_short(closing="yes")))
     assert any("unknown keys" in e for e in validate(_short(closing={"colour": "red"})))
-    assert any("between" in e for e in validate(_short(closing={"seconds": 9})))
+    assert any("between" in e for e in validate(_short(closing={"seconds": 11})))
     bad = _short()
     bad.lines.append(Line(closing.LINE_ID, "x", "a"))
     assert any("kept for the closing line" in e for e in validate(bad))
@@ -275,3 +276,12 @@ def test_card_seconds_and_the_stretch_warning():
     assert closing.card_seconds(cfg, 1.0, 30) == 2.5 and closing.stretch_warning(cfg, 1.0, 30) is None
     assert closing.card_seconds(cfg, None, 30) == 2.5 and closing.stretch_warning(cfg, None, 30) is None
     assert closing.card_seconds(None, 3.4, 30) is None and closing.stretch_warning(None, 3.4, 30) is None
+
+
+def test_the_stretch_warning_only_suggests_a_longer_hold_that_is_allowed():
+    assert closing.MAX_S == 10.0
+    cfg = {**CARD, "seconds": 2.5}
+    over = closing.stretch_warning(cfg, 11.0, 30)
+    assert over == "the closing card will hold 11.7 s, not 2.5 s: shorten the line"
+    assert closing.stretch_warning(cfg, 9.3, 30).endswith("or raise closing.seconds")  # exactly 10 s held
+    assert closing.problems(SimpleNamespace(closing={"seconds": 8})) == []

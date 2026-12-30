@@ -188,7 +188,7 @@ own end image (1080x1920), or should I make a simple one?"**
   accent): "More at", the website in a pill, and the @handle.
 - Offer a line said over the card in the narrator's voice, in their words, e.g. `CLI settings set closing.voice_line
   "Play with it yourself at example dot com."` (spell the site the way it should be spoken).
-- How long it holds: `CLI settings set closing.seconds 2.5` (1.5 to 5; it holds longer if the line needs it).
+- How long it holds: `CLI settings set closing.seconds 2.5` (1.5 to 10; it holds longer if the line needs it).
 - Then `CLI settings set closing_asked true`. No site and no image: just `closing_asked true` (no closing card; a
   handle alone keeps the overlay end card above).
 

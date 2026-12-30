@@ -95,6 +95,8 @@ def loop_findings(scene, first: int, last: int) -> list[Finding]:
     finally:
         scene.frame_set(original)
     rows = loop.compare(samples, last, loop.tolerances(diagonal), first=first)
+    unit = float(f"{scene.unit_settings.scale_length:.6g}") or 1.0  # compared in Blender units, printed in metres
+    rows = [{**r, "gap": r["gap"] * unit, "limit": r["limit"] * unit} if r["unit"] == "m" else r for r in rows]
     shown, more = loop.cap(rows)
     found = [Finding("loop", "warning", None if r["obj"] == "camera" else r["obj"], last, loop.describe(r, last, first))
              for r in shown]  # fmt: skip

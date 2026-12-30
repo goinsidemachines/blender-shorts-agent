@@ -45,6 +45,14 @@ SHIPPED: dict[str, dict] = {
         "captions": {"max_words": 3, "max_chars": 18, "orphan_max_chars": 6},
         "loop": True,
     },
+    # Slow, plain explaining: more air between lines, short caption cards, and targets (warnings only) for an easy pace,
+    # 30-40 s, labels that stay up long enough to read, short words and few numbers.
+    "clear-explainer": {
+        "timing": {"gap_s": 0.4, "tail_s": 0.6},
+        "captions": {"max_words": 5},
+        "targets": {"wpm": [135, 155], "length_s": [30, 40], "label_min_s": [1.5, 0.3], "max_syllables": 3,
+                    "max_numbers": 3},
+    },
 }
 
 

@@ -152,7 +152,10 @@ def test_kit_field_warnings():
     assert "it shows in the accent colour" in text
     assert kit.problems({"brand": KIT}, _short_with("Spark")) == []
     none = " ".join(kit.problems({"brand": {"mode": "brand"}}, _short_with("spark")))
-    assert "shot s1 has a title card, category, step or value bars, which only show with a brand kit" in none
+    assert "shot s1 has category, which only show with a brand kit" in none
+    both = " ".join(kit.problems({}, _short_with(title_card="Hi", step=[1, 2])))
+    assert "shot s1 has title_card, step, which only show with a brand kit" in both
+    assert "set one up, or use labels instead" in both
     assert kit.problems({"brand": {"mode": "brand"}}, _short_with()) == []
     assert "only show with a brand kit" in " ".join(kit.problems({}, _short_with(step=[1, 2])))
 

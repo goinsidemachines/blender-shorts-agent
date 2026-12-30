@@ -19,7 +19,7 @@ from bsa.layout import H, W
 
 LINE_ID = "closing"  # the closing line's take: audio/vo/closing.wav, made with the story's lines
 SECONDS = 2.5  # default hold
-MIN_S, MAX_S = 1.5, 5.0
+MIN_S, MAX_S = 1.5, 10.0
 LEAD_S = 0.2  # the closing line starts this long after the card appears
 PAUSE_S = 0.5  # the card is held at least this long after the closing line ends
 COVERED_BOTTOM = 0.18  # YouTube's title, channel and description cover the bottom ~18% of a Short
@@ -175,8 +175,8 @@ def stretch_warning(cfg: dict | None, take_s: float | None, fps: int) -> str | N
     if not end or end["n_frames"] <= math.ceil(round(cfg["seconds"] * fps, 6)):
         return None
     held = end["n_frames"] / fps
-    return (f"the closing card will hold {held:.1f} s, not {cfg['seconds']:g} s: shorten the line or raise "
-            "closing.seconds")  # fmt: skip
+    longer = " or raise closing.seconds" if held <= MAX_S else ""  # past MAX_S a longer setting can't match it
+    return f"the closing card will hold {held:.1f} s, not {cfg['seconds']:g} s: shorten the line{longer}"
 
 
 def take_seconds(takes_dir: Path | None) -> float | None:

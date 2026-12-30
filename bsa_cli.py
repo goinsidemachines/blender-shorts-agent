@@ -101,7 +101,7 @@ def built_timeline(sdir: Path, short):
 _STRING_KEYS = {"workspace", "blender_exe", "handle", "end_card", "website", "closing.image", "closing.voice_line", "narrator.provider", "narrator.voice", "narrator.command", "narrator.take_mode",
                 "narrator.label", "render.engine", "render.deliver_dir", "hooks.after_final", "post_format.title_suffix", "post_format.link_line",
                 "post_format.pinned_comment", "post_format.title_style",
-                "brand.mode", "sound_policy", "freesound.api_key", "feedback"}  # fmt: skip
+                "brand.mode", "sound_policy", "sound.room_clip", "freesound.api_key", "feedback"}  # fmt: skip
 
 
 def _parse_value(key: str, text: str):
@@ -227,7 +227,8 @@ def cmd_settings(args) -> dict:
         from bsa import presets
 
         return {"advice": kit.advice(s),
-                "problems": kit.problems(s) + settings.narrator_problems(s) + presets.problems(s)}  # fmt: skip
+                "problems": [*kit.problems(s), *settings.narrator_problems(s), *settings.sound_problems(s),
+                             *presets.problems(s)]}  # fmt: skip
     # set
     if not args.key or args.value is None:
         raise CliError("usage: settings set KEY VALUE (for example: settings set render.engine cycles)")
@@ -1229,6 +1230,9 @@ def _sound_bed(sdir: Path, short, tl):
     return build(short, tl, sdir)
 
 
+EFFECTS_UNDER_VOICE_DB = 10.0  # CLI mix warns when the effects sit closer under the voice than this
+
+
 def cmd_mix(args) -> dict:
     from bsa.audio import recorded
     from bsa.audio.mix import mix, write_wav
@@ -1256,7 +1260,9 @@ def cmd_mix(args) -> dict:
     room_db = settings.room_db(s)
     stereo, levels = mix(tl, short, takes, extra_bed=bed, library=library, policy=policy, closing=tail,
                          room_db=room_db, reverb=settings.reverb_on(s),
-                         loop=presets.loop_on(s, short))  # fmt: skip
+                         loop=presets.loop_on(s, short), effects_db=settings.effects_db(s),
+                         duck_db=settings.duck_db(s), room_clip=settings.room_clip(s))  # fmt: skip
+    under = levels["effects_under_voice_db"]  # a difference of two levels: the master's gain never moves it
     master_values, _ = presets.master_resolved(s, short)
     mastered = None
     if master_values["enabled"]:  # the whole mix to the target loudness (bsa.audio.master); off = the mix as mixed
@@ -1268,23 +1274,31 @@ def cmd_mix(args) -> dict:
         if mastered["applied"]:  # the levels are as heard in the file: the whole mix moved by the master's gain
             shift = mastered["gain_db"]
             levels = {k: (None if v is None else round(v + shift, 2)) for k, v in levels.items()}
+            levels["effects_under_voice_db"] = under
             levels["peak_dbfs"] = round(float(20 * np.log10(max(float(np.abs(stereo).max()), 1e-9))), 2)
     path = sdir / "audio" / "mix.wav"
     write_wav(path, stereo)
     from bsa.audio import master as audio_master
 
-    audio_master.write_stamp(sdir, master_values)  # audio/mix.json: a final edit re-makes a mix whose master moved on
+    # audio/mix.json: a final edit re-makes a mix whose master or sound settings moved on
+    audio_master.write_stamp(sdir, master_values, settings.sound_stamp(s))
     out = {"path": str(path), "n_frames": tl.n_frames + (end["n_frames"] if end else 0), "voice": from_takes,
            "sound_py": bed is not None, "events": len(built), "levels": levels, "sound_policy": policy,
            "master": mastered if mastered is not None else {"applied": False, "note": "master.enabled is false"},
            "sfx": recorded.report(recorded.resolve(short, library, policy),
-                                  recorded.room_status(library, policy, room_db))}  # fmt: skip
+                                  recorded.room_status(library, policy, room_db, settings.room_clip(s)))}  # fmt: skip
     if end:
         out["closing"] = {"frames": end["n_frames"], "voice_line": bool(end["line_f0"]),
                           **closing.hold(card, end, tl.fps)}  # "note" when the line holds it past closing.seconds
         if card["voice_line"] and from_takes and not end["line_f0"]:
             out["warnings"] = [("the closing line has no take yet, so the closing card is silent: run CLI narrate "
                                 "SHORT again (it makes only the missing take), then mix")]  # fmt: skip
+    balance = settings.sound_problems(s)
+    if under is not None and under < EFFECTS_UNDER_VOICE_DB:
+        balance.append(f"the effects sit only {under:.1f} dB under the voice (aim for {EFFECTS_UNDER_VOICE_DB:g} dB or "
+                       "more): lower sound.effects_db or sound.duck_db")  # fmt: skip
+    if balance:
+        out.setdefault("warnings", []).extend(balance)
     report = _targets_report(sdir, short, "final")  # the pause target again, on the mixed voice; only when set
     if report["warnings"]:
         out.setdefault("warnings", []).extend(report["warnings"])

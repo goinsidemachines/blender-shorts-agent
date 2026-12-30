@@ -11,7 +11,7 @@ import bpy
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 
-from bsa.blender.bake import is_hero
+from bsa.blender.bake import is_fx, is_hero
 from bsa.layout import H, W
 
 
@@ -70,7 +70,7 @@ def scenery_boxes(scene, f0: int, f1: int, shot_id: str | None = None) -> dict:
     keep off). scene.frame_current is restored."""
     view_layer = scene.view_layers[0]
     objs = [o for o in scene.objects if o.type in ("MESH", "CURVE") and not o.hide_render
-            and not is_hero(o, shot_id) and o.visible_get(view_layer=view_layer)]  # fmt: skip
+            and not is_fx(o) and not is_hero(o, shot_id) and o.visible_get(view_layer=view_layer)]  # fmt: skip
     out = {"f0": f0, "boxes": []}
 
     def one(cam, dg):

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 import bsa_cli
-from bsa import presets, settings, timeline, timing, workspace
+from bsa import presets, settings, targets, timeline, timing, workspace
 from bsa.short import Line, Short, Shot, load_short, save_short, validate
 
 
@@ -16,7 +16,7 @@ def _short(**kw):
 
 
 def test_shipped_presets_are_neutral_and_only_use_allowed_groups():
-    assert set(presets.SHIPPED) == {"explainer", "fast-loop"}
+    assert set(presets.SHIPPED) == {"explainer", "fast-loop", "clear-explainer"}
     assert presets.SHIPPED["explainer"] == {}
     banned = {"handle", "website", "name", "voice", "narrator", "engine", "render", "brand", "end_card", "closing"}
     for name, preset in presets.SHIPPED.items():
@@ -25,6 +25,18 @@ def test_shipped_presets_are_neutral_and_only_use_allowed_groups():
         keys = set(preset) | {k for group in preset.values() if isinstance(group, dict) for k in group}
         assert not keys & banned
     assert presets.SHIPPED["fast-loop"]["timing"]["gap_s"] == 0.2
+
+
+def test_clear_explainer_is_slow_plain_and_has_no_loop_or_engine():
+    preset = presets.SHIPPED["clear-explainer"]
+    assert set(preset) == {"timing", "captions", "targets"}
+    assert preset["timing"] == {"gap_s": 0.4, "tail_s": 0.6} and preset["captions"] == {"max_words": 5}
+    s = {"style_preset": "clear-explainer"}
+    assert targets.resolved(s, None) == {"wpm": [135.0, 155.0], "length_s": [30.0, 40.0], "label_min_s": [1.5, 0.3],
+                                         "max_syllables": 3, "max_numbers": 3}  # fmt: skip
+    t = timing.resolve(s, _short())
+    assert (t.gap_s, t.tail_s, t.max_words) == (0.4, 0.6, 5)
+    assert not presets.loop_on(s, _short()) and presets.problems(s) == []
 
 
 def test_default_is_unchanged_and_fast_loop_applies():
