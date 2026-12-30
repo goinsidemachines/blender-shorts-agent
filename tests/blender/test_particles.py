@@ -5,6 +5,7 @@ import itertools
 import math
 
 import bpy
+import numpy as np
 
 from bsa.blender import bake, particles
 from bsa.blender.fingerprint import scene_fingerprints
@@ -321,3 +322,14 @@ def test_haze_does_not_lie_on_the_box_faces():
         particles.dust("Dust", BOX, density=density, haze=0.1)
         zs = [v.co.z for v in sc.objects["Dust haze"].data.vertices]
         assert 0.0 < min(zs) <= 0.0121 and 1.1879 <= max(zs) < 1.2, (unit_length, zs)
+
+
+def test_a_camera_inside_the_haze_is_not_under_the_ground():
+    from bsa.blender import camera
+
+    sc = _fresh()
+    particles.dust("Dust", BOX, density=500, haze=0.1)
+    bpy.context.view_layer.update()
+    assert camera._ground(sc, np.array([0.0, 0.0, 0.5])) is None
+    del sc.objects["Dust haze"]["bsa_fx"]
+    assert camera._ground(sc, np.array([0.0, 0.0, 0.5])) is not None  # a plain box there does count

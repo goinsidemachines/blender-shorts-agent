@@ -43,7 +43,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from bsa import smoothing, viewer
-from bsa.blender.bake import is_overlay, is_surface
+from bsa.blender.bake import is_fx, is_overlay, is_surface
 from bsa.findings import FRAMING_PROP, framing_notes, in_scene
 from bsa.image_checks import Finding
 from bsa.layout import H, Rect, W, caption_band, target_area
@@ -767,13 +767,14 @@ def _lift(cam, scene, m, pts, area, center, settled, what, shot, shift=False, sk
 
 def _first_hit(scene, depsgraph, origin: Vector, direction: Vector, skip=frozenset()):
     """(location, normal, object) of the first surface along the ray that can be ground, or None: overlays, open
-    water (tagged "surface") and the objects named in `skip` (the ones being framed) are looked through."""
+    water (tagged "surface"), effects (haze, steam) and the objects named in `skip` (the ones being framed) are looked
+    through."""
     for _ in range(64):
         hit, loc, normal, _index, obj, _m = scene.ray_cast(depsgraph, origin, direction)
         if not hit:
             return None
         src = obj.original if obj is not None else None
-        if src is None or not (is_overlay(src) or is_surface(src) or src.name in skip):
+        if src is None or not (is_overlay(src) or is_surface(src) or is_fx(src) or src.name in skip):
             return loc, normal, obj
         origin = loc + direction * max(1e-4, 1e-6 * abs(loc.z))  # a glow, water or the subject: look through it
     return None
