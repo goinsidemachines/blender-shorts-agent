@@ -280,6 +280,34 @@ A look is a few decisions held consistently across every shot:
   view for every brand short: `paper_world` applies them, and `look.brand_view(scene)` does on its own. A fresh
   short never gets them.
 
+### Worn materials
+
+Wear makes a material look used: uneven gloss, fine scratches, dust on top faces, and stains. It is off unless you add
+it. Use it when a close-up of a real machine looks too new or too smooth. Do not use it on a toy look, a diagram or a
+clean product shot.
+
+```python
+from bsa.blender import wear
+
+wear.add_to(body, 0.5, seed=3, stains=[((0.035, -0.115, 0.055), 0.10, 0.016)])  # every material on the object
+wear.add_to(lid, 0.35, seed=4)
+wear.remove(body.data.materials[0])  # exactly as it was before
+```
+
+- `amount` goes from 0 (none) to 1 (heavy). About 0.3 to 0.6 reads as used, not dirty. Give each part its own `seed`.
+- A stain is `(at, length, width)`. `at` is a point on the object, in the object's own units. Length and width are in
+  metres of the real thing. It runs down.
+- A stain needs a visible source: a rivet, a seam, a bolt or a hole at `at`. A stain that starts from nothing looks
+  like a mistake.
+- A model built bigger than life needs `scale`. A 2 cm gear built 2 units wide is `scale=100`.
+- Call it after the object has its final size and rotation. Wear reads them then, so dust stays on the part when it
+  turns later.
+- Use one material per object. A shared material keeps the sizes of the last object it was added to.
+- It works on a Principled BSDF wired straight to the output. It skips other materials and says why in `reason`.
+- A brand style draws wear only in `realistic`. The other styles keep it, and it comes back with `realistic`.
+- Look at a still of the close-up in the engine the short renders with. Check worn parts in both EEVEE and Cycles when
+  both are in play. The engine is the user's choice: wear never changes it.
+
 ## Checking the font
 
 Two things go wrong with a brand font, and both are caught before anything renders:

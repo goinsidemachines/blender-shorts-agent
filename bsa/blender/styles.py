@@ -14,7 +14,7 @@ import bpy
 import numpy as np
 
 from bsa import colour, looks
-from bsa.blender import bake, look
+from bsa.blender import bake, look, wear
 from bsa.kit import DEFAULT_CODE, Kit
 from bsa.kit import STYLES as STYLE_NAMES
 
@@ -869,6 +869,8 @@ def _materials(scene, st: Style, ctx: Ctx) -> tuple[int, list[str]]:
     ctx.set_only = frozenset(name for name, only in on_set.items() if only)
     for mat, key in on_key.items():
         st.material(mat, look.stamp(mat), ctx, key)
+        if st.name == "realistic":
+            wear.restore(mat)  # the rebuild dropped any wear; the other styles keep only its stamp
     return len(on_key), sorted(kept)
 
 
