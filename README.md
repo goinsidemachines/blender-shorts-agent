@@ -16,6 +16,7 @@ one page in your browser; between approvals it runs on its own, and it checks it
 <table>
 <tr>
 <td align="center" width="33%"><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-pressure-cooker.mp4"><img src="https://raw.githubusercontent.com/goinsidemachines/blender-shorts-agent/media/demo-pressure-cooker.gif" width="200" alt="Why a pressure cooker hisses short"></a><br><b>A pressure cooker</b><br>New in 0.9.0: worn metal, steam, dust<br><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-pressure-cooker.mp4">Watch</a></td>
+<td align="center" width="33%"><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-roof-tiles.mp4"><img src="https://raw.githubusercontent.com/goinsidemachines/blender-shorts-agent/media/demo-roof-tiles.gif" width="200" alt="How roof tiles keep rain out short"></a><br><b>Roof tiles</b><br>New in 0.9.0: rain, worn clay tiles<br><a href="https://github.com/goinsidemachines/blender-shorts-agent/blob/media/demo-roof-tiles.mp4">Watch</a></td>
 </tr>
 </table>
 
