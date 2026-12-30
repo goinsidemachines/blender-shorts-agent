@@ -566,7 +566,8 @@ def _subjects(scene, shot_id: str | None) -> list:
     if objs:
         return objs
     return [o for o in scene.objects
-            if o.type == "MESH" and not o.hide_render and not bake.is_set(o) and not bake.is_overlay(o)]  # fmt: skip
+            if o.type == "MESH" and not o.hide_render and not bake.is_set(o) and not bake.is_overlay(o)
+            and not bake.is_fx(o)]  # fmt: skip
 
 
 EDGE = "frame edge"

@@ -306,6 +306,12 @@ def is_volume(obj) -> bool:
     return VOLUME in tags(obj)
 
 
+def is_fx(obj) -> bool:
+    """Whether the object is one of bsa.blender.particles' effects (dust, steam, rain): never a subject to frame, to
+    keep labels or props off, or to stand on."""
+    return "bsa_fx" in obj
+
+
 def assembly_tag(rest: str) -> tuple[str, float | None]:
     """(the assembly's name, the depth it sets or None) from the text after "assembly:": "Train" -> ("Train", None),
     "Train:0.002" -> ("Train", 0.002). The last ":" part is a depth only when it reads as metres (metres_value), so

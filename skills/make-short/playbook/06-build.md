@@ -489,6 +489,38 @@ Three signed floats fit on one Empty (X, Y, Z); more channels get more Empties a
 every object: `wire` it once, then give each object its own `ControlSet` and `bind` it. Values that do not change
 over time can stay ordinary modifier inputs.
 
+## Dust, steam and rain
+
+Three optional effects in `bsa.blender.particles`. They work in EEVEE and Cycles; the engine is the user's choice.
+Look at a still in the engine the short uses. Call them after the scene's frame rate is set.
+
+`box` and `at` are in scene units. All other sizes and speeds are metres of the real thing. For a model built bigger
+than life, pass `scale` (a 2 cm gear built 2 units wide is `scale=100`). `seed` gives another arrangement. Each call
+returns the objects, the controls and notes. Read the notes: steam and haze raise EEVEE's volume quality.
+
+These effects do not loop seamlessly. Do not use them in a looping short unless the jump is hidden.
+
+Dust needs a light beam to show. Put a narrow spot light across the box, against a dim background.
+
+```python
+from bsa.blender import particles
+
+particles.dust("Dust", ((-0.8, -0.45, 0.0), (0.8, 0.55, 1.2)), haze=0.1)  # haze 0 = no thin air volume
+```
+
+Steam needs a light behind it. `spans` are the frames where steam leaves the nozzle; leave it out for always on.
+
+```python
+particles.steam("Steam", (0.0, 0.0, 0.19), spans=[(30, 150), (240, None)])  # None: to the end
+```
+
+Rain needs a darker background. The floor of the box is the ground. Drops stop and splash on the mesh objects in
+`blockers`. Make the box top higher than every blocker. The rain streaks already contain the motion blur.
+
+```python
+particles.rain("Rain", ((-2.5, -2.2, 0.0), (2.5, 2.2, 3.6)), blockers=[house], wind=(0.55, 0.0))
+```
+
 ## Sound mix
 
 Write the mix after the build (it needs the final timing): `CLI mix SHORT` writes `audio/mix.wav` (voice at -15

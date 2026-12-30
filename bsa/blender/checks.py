@@ -146,6 +146,7 @@ from bsa.blender.bake import (
     hero_from,
     hero_start,
     is_fast,
+    is_fx,
     is_hero,
     is_overlay,
     is_rigid,
@@ -423,6 +424,7 @@ class _Run:
         self.rigid_root: dict[str, str] = _rigid_roots(scene)  # at or under a rigid part: the outermost rigid part
         self.assemblies: dict[str, tuple[str, float | None]] = {o.name: assembly(o) for o in scene.objects if assembly(o)}
         self.volume: set[str] = {o.name for o in scene.objects if is_volume(o)}  # gas, flame round solids: not solid
+        self.fx: set[str] = {o.name for o in scene.objects if is_fx(o)}  # dust, steam, rain
         self.switches: dict[str, dict[str, list[int]]] = {}  # per shot: {"on": [frames], "off": [frames]} per object
         self.span = None  # the shot span shot() is on
         self.states: dict[str, str] = {}  # each object's _box_state at the last sampled frame ("in", "partial", "out")
@@ -640,7 +642,7 @@ class _Run:
         seen["framing"][frame] = [viewer.box_rect(boxes[o.name]) for o in heroes if self.hero(o, span.id, frame)]
         seen["parts"][frame] = {
             o.name: viewer.box_rect(screen_box(self.scene, cam_ev, o, dg)) for o in objs
-            if o.name in geos and o.name not in self.set_objs and o.name not in self.overlay
+            if o.name in geos and o.name not in self.set_objs and o.name not in self.overlay and o.name not in self.fx
             and self.states.get(o.name) != "out" and not self.hero(o, span.id, frame)}  # fmt: skip
         shot = self.short_shot(span.id)
         anchors, hero_track = {}, {"f0": frame, "boxes": {n: [b] for n, b in boxes.items()}}
@@ -680,7 +682,8 @@ class _Run:
             return viewer.box_rect(screen_box(self.scene, cam_ev, o, dg))
 
         if heroes is None:
-            subjects = [rect(o) for o in objs if o.name not in self.set_objs and o.name not in self.overlay]
+            subjects = [rect(o) for o in objs
+                        if o.name not in self.set_objs and o.name not in self.overlay and o.name not in self.fx]
         else:
             subjects = [viewer.box_rect(b[0]) for b in heroes["boxes"].values()]
         subjects = [r for r in subjects if r is not None]
@@ -701,7 +704,7 @@ class _Run:
     def below_ground(self, frame, cam_pos, heroes, geos, below):
         """Note the camera at `frame` when it is under the top surface of a mesh that acts as ground (bsa.viewer
         .is_ground) for the shot's heroes (or, with none, for every other mesh)."""
-        solid = {n: g for n, g in geos.items() if n not in self.overlay and n not in self.surface}
+        solid = {n: g for n, g in geos.items() if n not in self.overlay and n not in self.surface and n not in self.fx}
         hero_names = {g.name for g in heroes}
         for name, g in solid.items():
             if name in hero_names or not (g.lo[0] <= cam_pos[0] <= g.hi[0] and g.lo[1] <= cam_pos[1] <= g.hi[1]):
