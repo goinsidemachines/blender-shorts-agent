@@ -295,6 +295,8 @@ The single steps, when you need one on its own:
    Tell the user roughly how long it will take (from the estimate) and that they can leave it running, and switch
    the page to the render (`CLI page SHORT --stage render`, with the same `opened` rule). While it renders is a good time to write the
    post text (`09-post.md` step 1): it never makes the frames or checks stale.
+   Shots that share a scene and camera don't smear at a cut: the frame each side of a camera jump blurs only on its
+   own side.
 2. `BLENDER frame-check SHORT --preset final` (in the background too), fix errors, and look at a sample of final frames yourself (noise
    and fireflies show up here, not in the preview).
    After the final edit, `BLENDER grab SHORT --preset final --sheet` and a few `--at` grabs show the finished video
